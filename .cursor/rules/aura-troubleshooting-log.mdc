@@ -1,0 +1,27 @@
+---
+description: Keep a persistent troubleshooting log (Aura)
+alwaysApply: true
+---
+
+# Aura Troubleshooting Log Rule
+
+대화/작업 중 “오류/성능 문제/호환성 이슈/운영 장애”가 발생해 원인·해결을 진행했다면, **반드시** `docs/TROUBLESHOOTING.md`에 항목을 추가한다.
+
+## 언제 기록해야 하나
+
+- 빌드/런/배포 단계에서 에러 메시지가 발생했을 때
+- 카메라/권한/프레임 드랍/인식률/발열·배터리 등 P0 리스크가 관찰됐을 때
+- 의존성(AGP/Gradle/라이브러리) 업데이트로 호환성 문제가 생겼거나 해결했을 때
+- 기기/에뮬/OS 차이로 재현 조건이 갈렸을 때
+
+## 기록 규칙
+
+- **항상** `docs/TROUBLESHOOTING.md`의 템플릿(ID/증상/영향/재현/원인/해결/검증/회귀 방지/Go-No-Go)을 따른다.
+- **정량 지표**를 최소 1개 포함한다.
+  - 예: 클릭 성공률(%), `AnalyzerMetrics.lastProcessMs` p95, drop/frame, 바인딩 성공률(%)
+- 해결이 “의존성 버전 변경”이면 다음을 반드시 적는다.
+  - 변경된 artifact 좌표(그룹:모듈:버전)
+  - 왜 그 버전이 필요한지(예: Android 15 16KB 정렬)
+  - 검증 방법(재현이 재발하지 않음을 어떻게 확인했는지)
+- 해결이 “코드 변경”이면 파일/함수명을 반드시 적는다.
+

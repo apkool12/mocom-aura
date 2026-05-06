@@ -1,0 +1,127 @@
+package com.eunsik.aura.data.settings
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.eunsik.aura.domain.model.TrackingMode
+import com.eunsik.aura.domain.model.VisionInputMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "aura_settings")
+
+class DataStoreSettingsRepository(
+    private val context: Context
+) : SettingsRepository {
+
+    override val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        UserSettings(
+            onboardingDone = prefs[Keys.OnboardingDone] ?: false,
+            trackingMode = runCatching {
+                TrackingMode.valueOf(prefs[Keys.TrackingMode] ?: TrackingMode.DUMMY.name)
+            }.getOrDefault(TrackingMode.DUMMY),
+            clickHoldMs = prefs[Keys.ClickHoldMs] ?: 500L,
+            cursorSmoothingAlpha = prefs[Keys.CursorSmoothingAlpha] ?: 0.28f,
+            calibrationOffsetX = prefs[Keys.CalibrationOffsetX] ?: 0f,
+            calibrationOffsetY = prefs[Keys.CalibrationOffsetY] ?: 0f,
+            calibrationScaleX = prefs[Keys.CalibrationScaleX] ?: 1f,
+            calibrationScaleY = prefs[Keys.CalibrationScaleY] ?: 1f,
+            visionInputMode = runCatching {
+                VisionInputMode.valueOf(prefs[Keys.VisionInputMode] ?: VisionInputMode.BALANCED.name)
+            }.getOrDefault(VisionInputMode.BALANCED),
+            sessionPerfHistoryRaw = prefs[Keys.SessionPerfHistoryRaw] ?: "",
+            warningAvgMs = prefs[Keys.WarningAvgMs] ?: 50L,
+            criticalAvgMs = prefs[Keys.CriticalAvgMs] ?: 80L,
+            warningDrop = prefs[Keys.WarningDrop] ?: 1L,
+            criticalDrop = prefs[Keys.CriticalDrop] ?: 5L,
+            macrosJson = prefs[Keys.MacrosJson] ?: ""
+        )
+    }
+
+    override suspend fun setOnboardingDone(done: Boolean) {
+        context.dataStore.edit { it[Keys.OnboardingDone] = done }
+    }
+
+    override suspend fun setTrackingMode(mode: TrackingMode) {
+        context.dataStore.edit { it[Keys.TrackingMode] = mode.name }
+    }
+
+    override suspend fun setClickHoldMs(value: Long) {
+        context.dataStore.edit { it[Keys.ClickHoldMs] = value.coerceIn(300L, 1200L) }
+    }
+
+    override suspend fun setCursorSmoothingAlpha(value: Float) {
+        context.dataStore.edit { it[Keys.CursorSmoothingAlpha] = value.coerceIn(0.10f, 0.60f) }
+    }
+
+    override suspend fun setCalibrationOffset(x: Float, y: Float) {
+        context.dataStore.edit {
+            it[Keys.CalibrationOffsetX] = x.coerceIn(-0.35f, 0.35f)
+            it[Keys.CalibrationOffsetY] = y.coerceIn(-0.35f, 0.35f)
+        }
+    }
+
+    override suspend fun setCalibrationScale(x: Float, y: Float) {
+        context.dataStore.edit {
+            it[Keys.CalibrationScaleX] = x.coerceIn(0.6f, 1.6f)
+            it[Keys.CalibrationScaleY] = y.coerceIn(0.6f, 1.6f)
+        }
+    }
+
+    override suspend fun resetCalibration() {
+        context.dataStore.edit {
+            it[Keys.CalibrationOffsetX] = 0f
+            it[Keys.CalibrationOffsetY] = 0f
+            it[Keys.CalibrationScaleX] = 1f
+            it[Keys.CalibrationScaleY] = 1f
+        }
+    }
+
+    override suspend fun setVisionInputMode(mode: VisionInputMode) {
+        context.dataStore.edit { it[Keys.VisionInputMode] = mode.name }
+    }
+
+    override suspend fun setSessionPerfHistoryRaw(raw: String) {
+        context.dataStore.edit { it[Keys.SessionPerfHistoryRaw] = raw }
+    }
+
+    override suspend fun setPerfThresholds(
+        warningAvgMs: Long,
+        criticalAvgMs: Long,
+        warningDrop: Long,
+        criticalDrop: Long
+    ) {
+        context.dataStore.edit {
+            it[Keys.WarningAvgMs] = warningAvgMs.coerceIn(20L, 200L)
+            it[Keys.CriticalAvgMs] = criticalAvgMs.coerceIn(warningAvgMs.coerceIn(20L, 200L), 250L)
+            it[Keys.WarningDrop] = warningDrop.coerceIn(0L, 20L)
+            it[Keys.CriticalDrop] = criticalDrop.coerceIn(warningDrop.coerceIn(0L, 20L), 40L)
+        }
+    }
+
+    override suspend fun setMacrosJson(raw: String) {
+        val capped = raw.take(120_000)
+        context.dataStore.edit { it[Keys.MacrosJson] = capped }
+    }
+
+    private object Keys {
+        val OnboardingDone: Preferences.Key<Boolean> = booleanPreferencesKey("onboarding_done")
+        val TrackingMode: Preferences.Key<String> = stringPreferencesKey("tracking_mode")
+        val ClickHoldMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("click_hold_ms")
+        val CursorSmoothingAlpha: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("cursor_smoothing_alpha")
+        val CalibrationOffsetX: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_offset_x")
+        val CalibrationOffsetY: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_offset_y")
+        val CalibrationScaleX: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_scale_x")
+        val CalibrationScaleY: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_scale_y")
+        val VisionInputMode: Preferences.Key<String> = stringPreferencesKey("vision_input_mode")
+        val SessionPerfHistoryRaw: Preferences.Key<String> = stringPreferencesKey("session_perf_history_raw")
+        val WarningAvgMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("warning_avg_ms")
+        val CriticalAvgMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("critical_avg_ms")
+        val WarningDrop: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("warning_drop")
+        val CriticalDrop: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("critical_drop")
+        val MacrosJson: Preferences.Key<String> = stringPreferencesKey("macros_json")
+    }
+}
