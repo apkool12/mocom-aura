@@ -36,6 +36,32 @@ class AccessibilityTouchInjector(
         )
     }
 
+    override fun swipeNormalized(
+        startX: Float, startY: Float,
+        endX: Float, endY: Float
+    ): TouchInjectionResult {
+        val service = AuraAccessibilityService.current()
+            ?: return TouchInjectionResult(
+                accepted = false,
+                reason = "접근성 서비스가 꺼져 있어 스크롤을 보낼 수 없습니다."
+            )
+
+        val screen = screenSize()
+        if (screen.width <= 0 || screen.height <= 0) {
+            return TouchInjectionResult(accepted = false, reason = "화면 크기 확인 실패")
+        }
+
+        val sx = startX.coerceIn(0f, 1f) * screen.width
+        val sy = startY.coerceIn(0f, 1f) * screen.height
+        val ex = endX.coerceIn(0f, 1f) * screen.width
+        val ey = endY.coerceIn(0f, 1f) * screen.height
+        val accepted = service.swipe(sx, sy, ex, ey)
+        return TouchInjectionResult(
+            accepted = accepted,
+            reason = if (accepted) null else "Android가 스와이프 제스처를 거부했습니다."
+        )
+    }
+
     private fun screenSize(): Size {
         val wm = appContext.getSystemService(WindowManager::class.java)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

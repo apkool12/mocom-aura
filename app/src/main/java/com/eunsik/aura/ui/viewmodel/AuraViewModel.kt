@@ -36,6 +36,7 @@ import com.eunsik.aura.domain.model.TrackingMode
 import com.eunsik.aura.domain.model.VisionInputMode
 import org.json.JSONArray
 import org.json.JSONObject
+import com.eunsik.aura.domain.gesture.ScrollGestureDetector
 import com.eunsik.aura.domain.usecase.ProcessHandLandmarksUseCase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -121,7 +122,8 @@ class AuraViewModel(
     application: Application
 ) : AndroidViewModel(application) {
     private val dummySource = DummyHandLandmarkSource()
-    private val touchInjector = AccessibilityTouchInjector(application.applicationContext)
+    private val touchInjector: com.eunsik.aura.domain.touch.TouchInjector =
+        AccessibilityTouchInjector(application.applicationContext)
     private val settingsRepository = DataStoreSettingsRepository(application.applicationContext)
     private val localRuntimeConfigProvider = LocalRuntimeConfigProvider()
     private var localRuntimeConfig = RuntimeConfig()
@@ -873,6 +875,43 @@ class AuraViewModel(
                 _uiState.value = _uiState.value.copy(clickFlash = false)
             }
         }
+
+        if (decision.scrollDirection != ScrollGestureDetector.ScrollDirection.NONE) {
+            injectScroll(calibratedX, calibratedY, decision.scrollDirection, decision.scrollDistance)
+        }
+    }
+
+    private fun injectScroll(
+        cursorX: Float,
+        cursorY: Float,
+        direction: ScrollGestureDetector.ScrollDirection,
+        distance: Float
+    ) {
+        refreshAccessibilityTouchState()
+        val swipeLength = (distance * 3.0f).coerceIn(0.05f, 0.4f)
+        val startX = cursorX
+        val startY = cursorY
+        val endX = cursorX
+        val endY = when (direction) {
+            ScrollGestureDetector.ScrollDirection.UP -> (cursorY - swipeLength).coerceAtLeast(0f)
+            ScrollGestureDetector.ScrollDirection.DOWN -> (cursorY + swipeLength).coerceAtMost(1f)
+            else -> cursorY
+        }
+        val result = touchInjector.swipeNormalized(startX, startY, endX, endY)
+        if (!result.accepted) {
+            _uiState.update {
+                it.copy(errorMessage = result.reason ?: "스크롤을 보내지 못했습니다.")
+            }
+        }
+        telemetry.log(
+            "scroll_injected",
+            mapOf(
+                "direction" to direction.name,
+                "distance" to "%.3f".format(distance),
+                "swipeLength" to "%.3f".format(swipeLength),
+                "accepted" to result.accepted.toString()
+            )
+        )
     }
 
     private fun injectTap(x: Float, y: Float, source: String) {

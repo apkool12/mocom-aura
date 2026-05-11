@@ -4,6 +4,7 @@ import com.eunsik.aura.domain.filter.LowPassFilter2D
 import com.eunsik.aura.domain.gesture.GestureDetector
 import com.eunsik.aura.domain.gesture.GestureStateMachine
 import com.eunsik.aura.domain.gesture.IndexTapGestureDetector
+import com.eunsik.aura.domain.gesture.ScrollGestureDetector
 import com.eunsik.aura.domain.model.FingerPoint
 import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
@@ -14,12 +15,15 @@ data class TrackingDecision(
     val isPinching: Boolean,
     val isClickTriggered: Boolean,
     val cursorX: Float,
-    val cursorY: Float
+    val cursorY: Float,
+    val scrollDirection: ScrollGestureDetector.ScrollDirection = ScrollGestureDetector.ScrollDirection.NONE,
+    val scrollDistance: Float = 0f
 )
 
 class ProcessHandLandmarksUseCase(
     private val detector: GestureDetector,
     private val tapDetector: IndexTapGestureDetector = IndexTapGestureDetector(),
+    private val scrollDetector: ScrollGestureDetector = ScrollGestureDetector(),
     private val stateMachine: GestureStateMachine = GestureStateMachine(),
     private val cursorFilter: LowPassFilter2D = LowPassFilter2D()
 ) {
@@ -29,12 +33,20 @@ class ProcessHandLandmarksUseCase(
         val isPinching: Boolean
         val isClickTriggered: Boolean
         val rawTip: FingerPoint
+        var scrollDirection = ScrollGestureDetector.ScrollDirection.NONE
+        var scrollDistance = 0f
 
         if (hasFullPoints) {
             val tapResult = tapDetector.process(landmarks.points, nowMs)
             isPinching = tapResult.isCurled
             isClickTriggered = tapResult.isTapTriggered
             rawTip = tapResult.smoothedIndexTip
+
+            if (!isPinching && !isClickTriggered) {
+                val scrollResult = scrollDetector.process(landmarks.points, nowMs)
+                scrollDirection = scrollResult.direction
+                scrollDistance = scrollResult.distance
+            }
         } else {
             val result = detector.process(
                 thumbTip = landmarks.thumbTip,
@@ -57,7 +69,9 @@ class ProcessHandLandmarksUseCase(
             isPinching = isPinching,
             isClickTriggered = isClickTriggered,
             cursorX = filtered.x,
-            cursorY = filtered.y
+            cursorY = filtered.y,
+            scrollDirection = scrollDirection,
+            scrollDistance = scrollDistance
         )
     }
 }

@@ -7,4 +7,8 @@ data class TouchInjectionResult(
 
 interface TouchInjector {
     fun tapNormalized(x: Float, y: Float): TouchInjectionResult
+    fun swipeNormalized(
+        startX: Float, startY: Float,
+        endX: Float, endY: Float
+    ): TouchInjectionResult
 }

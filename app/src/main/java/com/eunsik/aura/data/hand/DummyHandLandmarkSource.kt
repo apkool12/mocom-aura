@@ -8,7 +8,8 @@ import kotlin.math.sin
 
 /**
  * 발표/시연용으로 손 좌표를 가짜로 생성한다.
- * 검지 탭 제스처 감지기와 호환되도록 주기적으로 검지를 "구부렸다 펴는" 동작을 생성.
+ * - 주기적으로 검지를 "구부렸다 펴는" 동작 → 탭 시뮬레이션
+ * - 별도 구간에서 검지가 아래→위로 이동 → 스크롤 시뮬레이션
  */
 class DummyHandLandmarkSource {
     private var t: Float = 0f
@@ -23,12 +24,18 @@ class DummyHandLandmarkSource {
             (cy + 0.18f).coerceIn(0f, 1f)
         )
 
+        val cycle = (t % (4f * Math.PI)).toFloat()
+        val isScrollPhase = cycle in 4.0f..5.5f
         val tapPhase = ((t % (2f * Math.PI)).toFloat())
-        val isCurling = tapPhase in 1.6f..2.2f
-        val indexTip = if (isCurling) {
-            FingerPoint(cx, (cy + 0.06f).coerceIn(0f, 1f))
-        } else {
-            FingerPoint(cx, cy)
+        val isCurling = !isScrollPhase && tapPhase in 1.6f..2.2f
+
+        val indexTip = when {
+            isCurling -> FingerPoint(cx, (cy + 0.06f).coerceIn(0f, 1f))
+            isScrollPhase -> {
+                val scrollProgress = (cycle - 4.0f) / 1.5f
+                FingerPoint(cx, (cy - 0.12f * scrollProgress).coerceIn(0f, 1f))
+            }
+            else -> FingerPoint(cx, cy)
         }
         val thumbTip = FingerPoint(
             (cx + 0.10f).coerceIn(0f, 1f),

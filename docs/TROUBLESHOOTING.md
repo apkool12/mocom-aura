@@ -323,3 +323,38 @@
 - **Go/No-Go**
   - 탭 인식률이 90% 미만이면 curlThreshold를 0.50~0.60 범위에서 재조정
   - 비율 보정 후에도 커서가 3cm 이상 어긋나면 PreviewView 변환 행렬 기반 매핑으로 재설계
+
+---
+
+### TS-20260511-005: 검지 수직 이동 → 시스템 스크롤(swipe) 주입
+
+- **증상**
+  - 앱 내부 커서는 움직이지만 스크롤(화면 넘김)은 불가했음
+- **영향**
+  - 핸드 제스처로 컨텐츠 탐색 불가 → 실사용 불가
+- **재현**
+  - 검지를 편 채로 위/아래로 천천히 이동
+- **원인**
+  - 스크롤 제스처 감지 로직 및 `AccessibilityService.swipe()` 미구현
+- **해결**
+  - `ScrollGestureDetector` 신규 생성
+    - 검지 `curlRatio > extendedThreshold` 일 때만 활성화
+    - y축 이동량이 `scrollTriggerDistance` 초과 + 수직 우세(`|dy| > |dx| * 1.3`) 시 스크롤 판정
+    - `cooldownMs` 로 연타 방지
+  - `AuraAccessibilityService.swipe(startX, startY, endX, endY)` 추가 — `dispatchGesture()`로 드래그 path 주입 (기본 300ms)
+  - `TouchInjector` 인터페이스에 `swipeNormalized()` 추가, `AccessibilityTouchInjector`에서 구현
+  - `ProcessHandLandmarksUseCase`에 `scrollDetector` 통합: 탭/구부림 중이 아닐 때만 스크롤 감지
+  - `TrackingDecision`에 `scrollDirection`, `scrollDistance` 필드 추가
+  - `AuraViewModel.injectScroll()` → 정규화 좌표 기반 swipe 주입, 거리에 비례한 swipeLength(× 3.0, 0.05~0.4 범위)
+  - `DummyHandLandmarkSource`에 스크롤 시뮬레이션 구간 추가 (cycle 4.0~5.5)
+  - `ScrollGestureDetectorTest` 4건 추가
+- **검증**
+  - `:app:assembleDebug` 빌드 성공
+  - `:app:testDebugUnitTest` 전체 통과 (기존 + 스크롤 4건)
+  - 정량 기준: 스크롤 1회 swipe 거리 0.05~0.4 (정규화), cooldown 350ms, swipe duration 300ms
+- **회귀 방지**
+  - `scrollTriggerDistance`(0.06) 변경 시 더미 모드·실기기 양쪽에서 자연 이동이 오스크롤로 잡히지 않는지 확인
+  - 실기기에서 60초 세션 기준 의도한 스크롤 인식률 ≥ 90%, 오스크롤률 < 3%
+- **Go/No-Go**
+  - 오스크롤률이 5% 초과면 `scrollTriggerDistance`를 0.08~0.10 범위로 상향
+  - 스크롤 속도가 체감 불일치면 `SWIPE_DURATION_MS`와 `swipeLength` 범위를 조정

@@ -30,8 +30,24 @@ class AuraAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    fun swipe(
+        startXPx: Float, startYPx: Float,
+        endXPx: Float, endYPx: Float,
+        durationMs: Long = SWIPE_DURATION_MS
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(startXPx, startYPx)
+            lineTo(endXPx, endYPx)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
     companion object {
         private const val TAP_DURATION_MS = 60L
+        private const val SWIPE_DURATION_MS = 300L
 
         @Volatile
         private var activeService: AuraAccessibilityService? = null
