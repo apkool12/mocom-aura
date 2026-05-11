@@ -23,7 +23,7 @@ class GestureDetectorTest {
         val index = FingerPoint(0.53f, 0.52f) // distance 약 0.036
 
         var clicked = false
-        var t = 0L
+        var t = 1000L
         repeat(20) {
             val result = detector.process(thumb, index, t)
             clicked = clicked || result.isClickTriggered

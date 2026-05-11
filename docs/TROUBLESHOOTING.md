@@ -174,3 +174,114 @@
   - 추후 ROI를 다시 도입하려면, “업라이트 좌표계”에서 정의하고 `setRegionOfInterest`(지원되는 경우만) 또는 비트맵 회전 후 크롭으로 일관되게 처리
 - **Go/No-Go**
   - 풀 프레임 비용으로 `lastProcessMs` p95가 목표(예: 35ms)를 초과하면 다운스케일 maxInputDim을 384까지 낮추거나, 트래킹 안정화 후 ROI 힌트 도입을 재검토
+
+---
+
+## TS-20260511-001 — PiP 손 관절선이 실제 관절을 따라가지 않음
+
+- **ID**: TS-20260511-001
+- **증상**
+  - “손 인식해서 하는 관절 모양 나오는거 … 선 나오는 것들이 내 관절 따라서 되면 좋겠어.”
+  - 카메라 PiP 오버레이가 실제 손가락 뼈대가 아니라 엄지 끝-검지 끝 1개 선만 표시됨
+- **영향 범위**
+  - 카메라 추적 모드 PiP 오버레이
+  - 기존 시각화 관절 연결 커버리지: 1개 선 / MediaPipe 21개 랜드마크, 20개 표준 연결
+- **재현 절차**
+  - 에어 터치 활성화
+  - 손을 PiP 카메라 영역에 둠
+  - 엄지와 검지 사이 굵은 선만 보이고 손목/손가락 관절선은 표시되지 않음
+- **원인**
+  - `HandLandmarks`가 `thumbTip`, `indexFingerTip` 두 점만 보존해 UI가 손 전체 관절 좌표를 알 수 없음
+  - `CameraPipSection`이 두 점 사이 단일 스트로크만 렌더링
+  - 회전된 분석 프레임의 표시 비율을 PiP 좌표 변환에 반영하지 않아 세로 화면에서 오버레이 어긋남 가능성이 있음
+- **해결**
+  - `HandLandmarks`에 MediaPipe 21개 랜드마크 `points`와 `sourceRotationDegrees` 추가
+  - `MediaPipeHandLandmarkSource.detectWithMediaPipe()`에서 21개 좌표 전체를 보존하고, 클릭 판정용 엄지/검지는 기존 인덱스(4/8) 유지
+  - `CameraPipSection`에서 MediaPipe 손 토폴로지 20개 연결을 선으로 그리고 21개 관절점을 표시
+  - `CameraPipSection.normToPreviewOffset()`에서 `rotationDegrees`가 90/270도일 때 분석 프레임 가로/세로를 교환해 FIT_CENTER 매핑 보정
+  - 파일/함수:
+    - `app/src/main/java/com/eunsik/aura/domain/model/HandLandmarks.kt`
+    - `app/src/main/java/com/eunsik/aura/data/hand/MediaPipeHandLandmarkSource.kt`
+    - `app/src/main/java/com/eunsik/aura/ui/screen/components/CameraPipSection.kt`
+- **검증**
+  - `:app:compileDebugKotlin` 통과
+  - `:app:testDebugUnitTest` 통과
+  - IDE 진단: 변경 파일 linter error 0건
+  - 정량 기준: 오버레이 연결 커버리지 1개 선 → 20개 표준 연결, 관절점 2개 → 21개 표시
+- **회귀 방지**
+  - 손 시각화 변경 시 `HandLandmarkTopology.LANDMARK_COUNT == 21` 및 `connections.size == 20` 기준 유지
+  - 실기기 60초 세션에서 `AnalyzerMetrics.lastProcessMs` p95 < 35ms, `drop/frame < 0.05`, 관절선 체감 정합률 ≥ 95% 확인
+- **Go/No-Go**
+  - 관절선 정합률이 95% 미만이거나 세로 화면에서 3cm 이상 어긋나면 PreviewView 변환 행렬 기반 좌표 매핑으로 재설계
+  - 21개 점 렌더링 후 `lastProcessMs` p95가 35ms를 초과하거나 `drop/frame`이 0.05를 넘으면 점/선 렌더링 두께와 분석 주기를 재조정
+
+---
+
+## TS-20260511-002 — `GestureDetectorTest` 첫 클릭 테스트 실패
+
+- **ID**: TS-20260511-002
+- **증상**
+  - `:app:testDebugUnitTest` 실행 시 `GestureDetectorTest > pinch hold triggers click once with debounce` 실패
+  - 실패 위치: `GestureDetectorTest.kt`의 `assertTrue(clicked)`
+- **영향 범위**
+  - JVM 단위 테스트 2개 중 1개 실패(50%)
+  - 앱 런타임은 `System.currentTimeMillis()` epoch 시간을 사용하므로 실사용 첫 클릭에는 직접 영향 없음
+- **재현 절차**
+  - `./gradlew :app:testDebugUnitTest` 실행
+  - 테스트가 `currentTimeMs=0`부터 시작하고 20프레임(33ms 간격, 총 627ms)만 처리
+- **원인**
+  - `GestureDetector`는 `lastClickTimeMs=0`과 `debounceMs=700`으로 시작함
+  - 테스트 시간이 0ms에서 시작하면 500ms 홀드는 충족돼도 debounce 통과 조건 `(currentTimeMs - lastClickTimeMs) >= 700`을 만족하지 못함
+- **해결**
+  - 테스트 입력 시간을 실제 앱처럼 epoch 이후 시간으로 간주하도록 시작값을 `1000L`로 변경
+  - 파일/함수: `app/src/test/java/com/eunsik/aura/domain/gesture/GestureDetectorTest.kt` / `pinch hold triggers click once with debounce`
+- **검증**
+  - `:app:testDebugUnitTest` 통과
+  - 정량 지표: 단위 테스트 성공률 50%(1/2) → 100%(2/2)
+- **회귀 방지**
+  - 시간 의존 테스트는 debounce/hold 윈도보다 큰 기준 시각에서 시작
+  - 첫 클릭 정책을 변경할 때는 `lastClickTimeMs` 초기값과 테스트 시작 시각을 함께 검토
+- **Go/No-Go**
+  - 실제 앱에서 활성화 직후 0.7초 이내 클릭이 P0 요구가 되면 `lastClickTimeMs` 초기값을 `Long.MIN_VALUE` 또는 `-debounceMs`로 바꾸고 별도 런타임 테스트 추가
+
+---
+
+## TS-20260511-003 — 핀치 클릭이 실제 Android 터치로 실행되지 않음
+
+- **ID**: TS-20260511-003
+- **증상**
+  - 핀치 클릭 시 앱 내부 커서/플래시와 매크로 기록만 동작하고, Android 화면의 실제 탭 입력은 발생하지 않음
+- **영향 범위**
+  - 카메라/더미 추적 모드의 핀치 클릭
+  - 저장된 매크로 재생
+  - 기존 실제 OS 터치 성공률: 0%
+- **재현 절차**
+  - 에어 터치를 켜고 커서를 버튼 위로 이동
+  - 핀치 홀드로 `CLICKED` 상태를 만들거나 저장된 매크로를 재생
+  - UI 플래시는 보이지만 대상 화면에 실제 탭이 전달되지 않음
+- **원인**
+  - 일반 Android 앱은 다른 앱/시스템 화면에 임의 터치를 주입할 수 없음
+  - 기존 `AuraViewModel.updateWithLandmarks()`와 `playMacro()`가 `cursorPoint`/`clickFlash` 상태만 갱신하고 입력 주입 계층이 없음
+- **해결**
+  - `AuraAccessibilityService`를 추가하고 `dispatchGesture()`로 60ms 탭 제스처를 실행
+  - `AccessibilityTouchInjector.tapNormalized()`에서 0~1 정규화 좌표를 실제 화면 픽셀 좌표로 변환
+  - `AuraViewModel.updateWithLandmarks()`의 핀치 클릭 지점과 `playMacro()`의 매크로 재생 지점에서 실제 탭 호출
+  - 매크로 기록 중에는 오동작 방지를 위해 실제 탭을 보내지 않고 좌표만 저장
+  - 메인 화면에 “실제 터치 권한 열기” 버튼을 추가해 사용자가 Android 접근성 설정에서 `Aura Air Touch`를 켤 수 있게 함
+  - 파일/함수:
+    - `app/src/main/java/com/eunsik/aura/data/touch/AuraAccessibilityService.kt` / `tap`
+    - `app/src/main/java/com/eunsik/aura/data/touch/AccessibilityTouchInjector.kt` / `tapNormalized`
+    - `app/src/main/java/com/eunsik/aura/ui/viewmodel/AuraViewModel.kt` / `injectTap`, `updateWithLandmarks`, `playMacro`
+    - `app/src/main/AndroidManifest.xml`
+- **검증**
+  - `:app:compileDebugKotlin` 통과
+  - `:app:testDebugUnitTest` 통과
+  - IDE 진단: 변경 파일 linter error 0건
+  - 정량 기준: 실제 OS 터치 경로 0개 → 핀치/매크로 2개 경로 연결
+- **회귀 방지**
+  - 실제 기기에서 접근성 권한 ON/OFF 각각 확인
+  - 60초 세션 기준 탭 성공률 ≥ 95%, 오탭률 < 1%, 핀치→터치 주입 지연 p95 < 80ms 확인
+  - 카메라 프레임은 계속 온디바이스 처리 및 미저장 유지
+- **Go/No-Go**
+  - 접근성 권한 ON 상태에서도 `dispatchGesture()` 실패율이 5%를 넘으면 화면 좌표 변환/권한 상태 감지를 재검토
+  - 터치 주입 후 `AnalyzerMetrics.lastProcessMs` p95가 35ms를 초과하거나 `drop/frame`이 0.05를 넘으면 매크로 재생 간격과 분석 주기를 재조정

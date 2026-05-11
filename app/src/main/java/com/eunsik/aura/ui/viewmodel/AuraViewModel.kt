@@ -1,6 +1,8 @@
 package com.eunsik.aura.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eunsik.aura.camera.AnalyzerMetrics
@@ -13,6 +15,8 @@ import com.eunsik.aura.data.settings.DataStoreSettingsRepository
 import com.eunsik.aura.data.telemetry.CompositeTelemetryLogger
 import com.eunsik.aura.data.telemetry.FirebaseTelemetryLogger
 import com.eunsik.aura.data.telemetry.LogcatTelemetryLogger
+import com.eunsik.aura.data.touch.AccessibilityTouchInjector
+import com.eunsik.aura.data.touch.AuraAccessibilityService
 import com.eunsik.aura.domain.config.AnalysisConfig
 import com.eunsik.aura.domain.config.GestureConfig
 import com.eunsik.aura.domain.filter.LowPassFilter2D
@@ -83,6 +87,7 @@ data class AuraUiState(
     val mediaPipeModelLoaded: Boolean? = null,
     /** PiP 오버레이용: 카메라 정규화 좌표(0~1) 엄지/검지 — 캘리브레이션 적용 전 */
     val previewHandLandmarks: HandLandmarks? = null,
+    val accessibilityTouchEnabled: Boolean = false,
     val analysisImageWidth: Int = 0,
     val analysisImageHeight: Int = 0
 )
@@ -112,6 +117,7 @@ class AuraViewModel(
     application: Application
 ) : AndroidViewModel(application) {
     private val dummySource = DummyHandLandmarkSource()
+    private val touchInjector = AccessibilityTouchInjector(application.applicationContext)
     private val settingsRepository = DataStoreSettingsRepository(application.applicationContext)
     private val localRuntimeConfigProvider = LocalRuntimeConfigProvider()
     private var localRuntimeConfig = RuntimeConfig()
@@ -246,6 +252,16 @@ class AuraViewModel(
         )
     }
 
+    fun openAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        getApplication<Application>().startActivity(intent)
+        _uiState.update {
+            it.copy(errorMessage = "접근성 설정에서 Aura Air Touch를 켜면 핀치로 실제 화면 탭을 실행합니다.")
+        }
+        telemetry.log("accessibility_settings_opened")
+    }
+
     fun startMacroRecording() {
         macroRecordingBuffer.clear()
         _uiState.update {
@@ -323,6 +339,7 @@ class AuraViewModel(
                         recognitionState = HandRecognitionState.CLICKED
                     )
                 }
+                injectTap(tap.x, tap.y, source = "macro")
                 delay(150L)
                 _uiState.update { it.copy(clickFlash = false) }
             }
@@ -622,8 +639,15 @@ class AuraViewModel(
     }
 
     fun onAppResume() {
+        refreshAccessibilityTouchState()
         if (_uiState.value.isAirTouchEnabled && _uiState.value.trackingMode == TrackingMode.DUMMY) {
             startSimulation()
+        }
+    }
+
+    private fun refreshAccessibilityTouchState() {
+        _uiState.update {
+            it.copy(accessibilityTouchEnabled = AuraAccessibilityService.isRunning())
         }
     }
 
@@ -827,6 +851,8 @@ class AuraViewModel(
                 _uiState.value = _uiState.value.copy(
                     macroRecordingTapCount = macroRecordingBuffer.size
                 )
+            } else {
+                injectTap(calibratedX, calibratedY, source = "pinch")
             }
             telemetry.log(
                 "click_triggered",
@@ -840,6 +866,35 @@ class AuraViewModel(
                 _uiState.value = _uiState.value.copy(clickFlash = false)
             }
         }
+    }
+
+    private fun injectTap(x: Float, y: Float, source: String) {
+        refreshAccessibilityTouchState()
+        val result = touchInjector.tapNormalized(x, y)
+        if (!result.accepted) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = result.reason ?: "실제 터치를 보내지 못했습니다. 접근성 권한을 확인해주세요."
+                )
+            }
+            telemetry.log(
+                "touch_injection_failed",
+                mapOf(
+                    "source" to source,
+                    "reason" to (result.reason ?: "unknown")
+                )
+            )
+            return
+        }
+        _uiState.update { it.copy(accessibilityTouchEnabled = true) }
+        telemetry.log(
+            "touch_injected",
+            mapOf(
+                "source" to source,
+                "x" to "%.3f".format(x),
+                "y" to "%.3f".format(y)
+            )
+        )
     }
 
     override fun onCleared() {

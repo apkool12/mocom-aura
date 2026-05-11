@@ -1,162 +1,235 @@
-# Aura (MVP)
+<div align="center">
 
-대학 모바일 컴퓨팅 과제 시연용 `Aura` 앱입니다.  
-Jetpack Compose UI + 더미/카메라 모드 전환 + CameraX 분석 구조 + 제스처 안정화 로직을 포함합니다.
+# Aura
 
-## 프로젝트 구조
+**카메라로 손 제스처를 인식하는 비접촉 에어 터치 Android 앱**
+
+화면을 직접 터치하지 않아도 *Pinch* 제스처로 클릭할 수 있습니다.  
+Jetpack Compose, CameraX, MediaPipe Hand Landmarker로 구현한 온디바이스 손 추적 MVP입니다.
+
+[![Android](https://img.shields.io/badge/Android-15+-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/15)
+[![minSdk](https://img.shields.io/badge/minSdk-26-3DDC84)](https://developer.android.com/distribute/best-practices/develop/target-sdk)
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2024.06-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![CameraX](https://img.shields.io/badge/CameraX-1.4.0-3DDC84?logo=android&logoColor=white)](https://developer.android.com/training/camerax)
+[![MediaPipe](https://img.shields.io/badge/MediaPipe-0.10.26.1-FF6F00)](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)
+[![16KB Page Size](https://img.shields.io/badge/16KB%20Page%20Size-Compatible-2EA44F)](https://developer.android.com/guide/practices/page-sizes)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](#-license)
+
+</div>
+
+---
+
+## ✨ 주요 특징
+
+- **비접촉 클릭**: 엄지와 검지의 *Pinch* 제스처를 인식해 화면 터치 없이 클릭하거나 매크로를 실행합니다.
+- **온디바이스 처리**: MediaPipe Hand Landmarker(`hand_landmarker.task`)로 손을 추적하며, 카메라 프레임은 기기 밖으로 전송하지 않습니다.
+- **부드러운 커서**: `LowPassFilter2D`와 `animateFloatAsState`로 손 떨림을 줄이고, 핀치/클릭 단계별 시각 피드백을 제공합니다.
+- **사용자 캘리브레이션**: 중앙 고정 → 가장자리 트레이스 2-step 위저드로 손과 화면의 좌표 매핑을 보정합니다. (`offset/scale` DataStore 저장)
+- **Vision 모드 전환**: 실행 중에도 `FAST / BALANCED / QUALITY` 입력 모드를 바꾸고, 모드별 성능 메트릭(`p95 ms`, drop)을 수집합니다.
+- **동적 분석 주기**: 손 감지 상태와 처리 시간 EMA에 따라 분석 간격을 조절해 큐 적체와 발열을 줄입니다.
+- **운영을 고려한 구조**: 단일 `AuraUiState`와 `StateFlow` 기반 단방향 흐름, Firebase Analytics/Crashlytics/Remote Config 연동, 프리셋 기반 성능 튜닝을 지원합니다.
+
+---
+
+## 🎯 데모 시나리오
+
+| 상황 | 사용 흐름 |
+|------|-----------|
+| 요리 중 레시피 페이지 넘김 | 손이 젖어 있어도 카메라 앞에서 핀치 클릭으로 페이지를 넘깁니다. |
+| 발표 중 슬라이드 조작 | 폰을 거치해 두고 손을 들어 활성화 → 커서 이동 → 핀치 클릭으로 조작합니다. |
+| 책상 앞 원거리 조작 | 화면을 직접 만지지 않고 커서 위치를 확인한 뒤 핀치 클릭합니다. |
+
+---
+
+## 🧠 동작 원리
+
+```mermaid
+flowchart LR
+  Cam[CameraX<br/>ImageAnalysis<br/>RGBA 960×540] --> Analyzer[HandLandmarkAnalyzer<br/>주기 제한 / 메트릭]
+  Analyzer --> Mp[MediaPipeHandLandmarkSource<br/>VIDEO + GPU/CPU 폴백<br/>풀 프레임 + rotationDegrees]
+  Mp --> UC[ProcessHandLandmarksUseCase<br/>LowPassFilter2D<br/>GestureDetector + StateMachine]
+  UC --> VM[AuraViewModel<br/>StateFlow&lt;AuraUiState&gt;]
+  VM --> UI[Compose UI<br/>Cursor / PiP / 진단 패널]
+```
+
+핵심 설계 방향은 다음과 같습니다.
+
+> **풀 프레임 + 회전 보정**으로 손 검출률을 먼저 확보하고, **EMA 기반 적응형 분석 주기**로 발열과 프레임 드랍을 줄입니다.
+
+---
+
+## 🏗️ 아키텍처 (Clean + MVVM)
+
+```
+presentation  ──▶  domain  ◀──  data
+   (Compose)      (정책/유즈케이스)   (Camera/Vision/Storage)
+```
+
+| 레이어 | 역할 |
+|--------|------|
+| `ui/` | Compose 화면, ViewModel, 단일 `AuraUiState` |
+| `domain/` | `GestureDetector`, `GestureStateMachine`, `LowPassFilter2D`, `ProcessHandLandmarksUseCase` |
+| `data/` | `MediaPipeHandLandmarkSource`, `DataStoreSettingsRepository`, Firebase 연동, Remote Config |
+| `camera/` | `CameraPreviewController`, `HandLandmarkAnalyzer` |
+
+확장 포인트:
+
+- `HandLandmarkSource` 인터페이스를 통해 MediaPipe 외 다른 손 추적 모델로 교체할 수 있습니다.
+- `TelemetryLogger` 추상화로 Logcat, Firebase, 자체 분석 시스템을 함께 사용할 수 있습니다.
+- `RuntimeConfigProvider` 병합 계층에서 Local 설정과 Firebase Remote Config의 우선순위를 관리합니다.
+
+---
+
+## 🛠️ 기술 스택
+
+- **언어/플랫폼**: Kotlin 1.9, AGP 8.4, JVM 17, `minSdk 26 / target 34`
+- **UI**: Jetpack Compose (BOM 2024.06.00), Material 3
+- **카메라**: AndroidX **CameraX 1.4.0** (16KB 페이지 정렬 대응)
+- **비전**: **MediaPipe Tasks Vision 0.10.26.1** Hand Landmarker (VIDEO 모드, GPU 실패 시 CPU 폴백)
+- **저장소/설정**: AndroidX DataStore Preferences
+- **운영**: Firebase Analytics / Crashlytics / Remote Config (선택)
+- **테스트**: JUnit4 단위 테스트(GestureDetector 핵심 동작)
+
+---
+
+## 🚀 시작하기
+
+### 요구사항
+
+- Android Studio Koala 2024.1+ 또는 Hedgehog 이상
+- JDK 17
+- Android SDK 34, NDK 불필요
+
+### 빌드 & 실행
+
+```bash
+git clone https://github.com/apkool12/mocom-aura.git
+cd mocom-aura
+./gradlew :app:assembleDebug
+```
+
+> 첫 빌드에서는 `preBuild` 단계에서 `hand_landmarker.task` 모델을 자동으로 내려받습니다. (`app/build.gradle.kts`의 `downloadHandLandmarkerModel` 태스크)
+
+### 디바이스에서 확인
+
+1. 카메라 권한을 허용합니다.
+2. 중앙 원형 버튼을 눌러 **에어 터치**를 활성화합니다.
+3. 상단 카메라 PiP에서 손이 인식되는지 확인합니다. (검지·엄지 라인 표시)
+4. 엄지와 검지를 모았다 떼며 **Pinch 클릭**을 테스트합니다.
+5. 필요하면 설정에서 캘리브레이션, 민감도, 진단 패널을 확인합니다.
+
+---
+
+## 📊 정량 지표 (운영 기준)
+
+`AnalyzerMetrics`는 45프레임마다 텔레메트리를 남기며, 아래 지표를 P0 운영 기준으로 관리합니다.
+
+| 지표 | 목표 | 의미 |
+|------|------|------|
+| 분석 처리 `p95 ms` | < 35ms | 손 검출 1회에 걸리는 처리 시간의 95퍼센타일 |
+| `drop / frame` | < 0.05 | 큐 적체로 프레임이 버려지는 비율 (낮을수록 부드럽게 보임) |
+| 클릭 성공률 | ≥ 95% | 의도한 핀치가 클릭으로 이어지는 비율 |
+| `NO_HAND` 회복 | < 1.5s | 손이 다시 화면에 들어왔을 때 인식이 회복되는 평균 시간 |
+
+> 임계값은 설정 화면의 **보수 / 균형 / 민감** 프리셋으로 바로 바꿀 수 있으며, 변경값은 DataStore에 저장됩니다.
+
+---
+
+## 🔬 신뢰성 설계 포인트
+
+- **단방향 흐름**: 손 좌표, 인식 상태, 세션 KPI는 모두 `StateFlow<AuraUiState>`를 통해 발행됩니다.
+- **Lifecycle 안전성**: `ON_PAUSE/ON_RESUME` 시 Analyzer를 즉시 unbind/rebind해 백그라운드 누수를 막습니다.
+- **Fail-safe**:
+  - 카메라 바인딩에 실패하면 전면 카메라에서 후면 카메라로 폴백하고, 에뮬레이터 설정 안내를 표시합니다.
+  - `noHandThresholdFrames`를 넘으면 `NO_HAND` 상태로 전환해 의도하지 않은 클릭을 막습니다.
+- **16KB 페이지 정렬**: Android 15+ 기기 호환을 위해 CameraX 1.4.0 + MediaPipe 0.10.26.1 조합에서 ELF `PT_LOAD p_align ≥ 16KB`를 충족하도록 검증했습니다.
+- **누적 트러블슈팅 로그**: 모든 P0/P1 이슈는 `docs/TROUBLESHOOTING.md`에 ID, 원인, 해결, 검증, 회귀 방지, Go/No-Go 기준으로 기록합니다.
+
+---
+
+## 🗂️ 프로젝트 구조
 
 ```text
 Aura/
-├── settings.gradle.kts
-├── build.gradle.kts
-├── gradle.properties
-└── app/
-    ├── build.gradle.kts
-    ├── proguard-rules.pro
-    └── src/main/
-        ├── AndroidManifest.xml
-        └── java/com/eunsik/aura/
-            ├── MainActivity.kt
-            ├── camera/
-            │   ├── CameraPreviewController.kt
-            │   └── HandLandmarkAnalyzer.kt
-            ├── data/hand/
-            │   ├── DummyHandLandmarkSource.kt
-            │   ├── HandLandmarkSource.kt
-            │   └── MediaPipeHandLandmarkSource.kt
-            ├── data/settings/
-            │   ├── DataStoreSettingsRepository.kt
-            │   ├── SettingsRepository.kt
-            │   └── UserSettings.kt
-            ├── data/config/
-            │   ├── FirebaseRemoteConfigProvider.kt
-            │   ├── LocalRuntimeConfigProvider.kt
-            │   ├── MergedRuntimeConfigProvider.kt
-            │   └── RuntimeConfigProvider.kt
-            ├── data/telemetry/
-            │   ├── CompositeTelemetryLogger.kt
-            │   ├── FirebaseTelemetryLogger.kt
-            │   ├── LogcatTelemetryLogger.kt
-            │   └── TelemetryLogger.kt
-            ├── domain/
-            │   ├── config/AuraConfigs.kt
-            │   ├── filter/LowPassFilter2D.kt
-            │   ├── gesture/GestureDetector.kt
-            │   ├── gesture/GestureStateMachine.kt
-            │   └── model/HandLandmarks.kt
-            │   └── usecase/ProcessHandLandmarksUseCase.kt
-            └── ui/
-                ├── viewmodel/AuraViewModel.kt
-                ├── screen/AuraApp.kt
-                ├── theme/Color.kt
-                ├── theme/Theme.kt
-                └── theme/Type.kt
-        └── test/java/com/eunsik/aura/
-            └── domain/gesture/GestureDetectorTest.kt
-        └── assets/README_HAND_LANDMARKER.md
+├── app/
+│   └── src/main/java/com/eunsik/aura/
+│       ├── MainActivity.kt
+│       ├── camera/         # CameraPreviewController, HandLandmarkAnalyzer
+│       ├── data/
+│       │   ├── hand/       # MediaPipeHandLandmarkSource, DummyHandLandmarkSource
+│       │   ├── settings/   # DataStore 기반 사용자 설정
+│       │   ├── config/     # Local + Firebase Remote Config 병합
+│       │   └── telemetry/  # Logcat / Firebase / Composite logger
+│       ├── domain/
+│       │   ├── gesture/    # GestureDetector, GestureStateMachine
+│       │   ├── filter/     # LowPassFilter2D
+│       │   ├── usecase/    # ProcessHandLandmarksUseCase
+│       │   └── model/      # HandLandmarks, VisionInputMode 등
+│       └── ui/
+│           ├── screen/     # AuraApp, CameraPipSection, DiagnosticsPanel
+│           ├── viewmodel/  # AuraViewModel, AuraUiState
+│           └── theme/
 └── docs/
-    ├── COMMERCIALIZATION_NEXT_STEPS.md
-    ├── EXECUTION_DOC.md
-    ├── PRD.md
+    ├── PRD.md                       # 제품 기획서
+    ├── TECH_SPEC.md                 # 프로덕션 지향 기술 설계
+    ├── TROUBLESHOOTING.md           # 누적 트러블슈팅 로그
     ├── RISK_AND_FAILURE_ANALYSIS.md
-    └── TECH_SPEC.md
+    ├── EXECUTION_DOC.md
+    ├── COMMERCIALIZATION_NEXT_STEPS.md
+    └── FIREBASE_SETUP.md
 ```
 
-## 파일별 역할
+---
 
-- `MainActivity.kt`: 앱 진입점, Compose `AuraApp()` 실행.
-- `ui/screen/AuraApp.kt`: 메인 화면 UI, 활성화 버튼, 하단 카드 버튼, 커서 오버레이, 상태 바, 카메라 권한 요청.
-- `ui/viewmodel/AuraViewModel.kt`: 에어 터치 on/off, 더미/카메라 모드 전환, 손 좌표/클릭 상태 관리.
-- `domain/gesture/GestureDetector.kt`: 히스테리시스 + 안정성 검증 + 홀드 클릭 + debounce 처리.
-- `domain/gesture/GestureStateMachine.kt`: 제스처 상태 전이 규칙 관리.
-- `domain/filter/LowPassFilter2D.kt`: 커서 저역통과 필터(흔들림 완화).
-- `domain/usecase/ProcessHandLandmarksUseCase.kt`: 랜드마크를 UI 상태 결정으로 변환하는 도메인 유즈케이스.
-- `domain/model/HandLandmarks.kt`: 손 좌표/손 인식 상태 데이터 모델.
-- `data/hand/DummyHandLandmarkSource.kt`: 발표용 가짜 손 좌표 생성.
-- `data/hand/MediaPipeHandLandmarkSource.kt`: MediaPipe Hand Landmarker(`hand_landmarker.task`) 추론, 모델 없을 때만 밝기 데모 fallback.
-- `domain/macro/AuraMacro.kt`: 에어 클릭 좌표 시퀀스 매크로 JSON 직렬화.
-- `data/settings/*`: DataStore 기반 사용자 설정(onboarding, 추적 모드) 영속화.
-- `data/settings/*`: DataStore 기반 사용자 설정(onboarding, 추적 모드, 클릭 hold, 스무딩, 캘리브레이션 오프셋/스케일) 영속화.
-- `data/telemetry/*`: 운영 이벤트 로깅 추상화 및 기본 Logcat 구현.
-- `data/telemetry/*`: Logcat + Firebase sink를 묶는 복합 텔레메트리 계층.
-- `data/config/*`: 로컬/원격 확장 가능한 런타임 설정 프로바이더.
-- `data/config/*`: Local + Firebase Remote Config 병합 기반 런타임 설정 계층.
-- `camera/HandLandmarkAnalyzer.kt`: CameraX `ImageAnalysis` + 동적 주기 제한 + ROI 추적 + 성능 메트릭 로그.
-- `camera/CameraPreviewController.kt`: Compose에서 CameraX Preview + Analyzer 바인딩.
-- `ui/theme/*`: 다크 테마/색상 정의.
-- `GestureDetectorTest.kt`: 클릭/디바운스 핵심 동작 단위 테스트.
-- `docs/COMMERCIALIZATION_NEXT_STEPS.md`: 상용화 확장 로드맵.
-- `docs/EXECUTION_DOC.md`: 서비스 수준 개발 실행 가이드.
-- `docs/TECH_SPEC.md`: 프로덕션 지향 기술 설계 문서.
-- `docs/PRD.md`: 제품 기획서(PRD).
-- `docs/RISK_AND_FAILURE_ANALYSIS.md`: 냉정한 리스크/실패 가능성 분석.
-- `.cursor/rules/aura-production-delivery.mdc`: Aura 프로젝트 전반에 적용되는 Cursor 룰.
+## 🧭 로드맵
 
-## 현재 MVP 동작
+- [x] CameraX + MediaPipe Hand Landmarker 온디바이스 추론
+- [x] Pinch 히스테리시스 + 0.5초 홀드 + debounce 클릭
+- [x] 2-step 캘리브레이션, 커서 스무딩, 디버그 진단 패널
+- [x] 카메라 PiP 오버레이 + 손 파이프 시각화
+- [x] Android 15+ 16KB 페이지 정렬 대응
+- [ ] 매크로 재생 시 Accessibility 기반 **실제 OS 터치 입력**
+- [ ] OneEuro 필터 옵션 / 저조도 모드 자동 전환
+- [ ] 앱별 매크로 프로필 / 클라우드 동기화 (`docs/COMMERCIALIZATION_NEXT_STEPS.md`)
 
-- 다크 테마 Aura 메인 UI
-- 중앙 원형 활성화 버튼 (활성화 시 글로우)
-- 상단 도움말/메뉴 아이콘, 하단 카드 버튼 2개
-- 메뉴 진입 설정 화면(실험 Vision 토글/기본 모드 선택/원격-로컬 비교)
-- 카메라 권한 요청
-- 플로팅 손 인식 상태 바
-- 더미 모드 / 카메라 모드 전환 (FilterChip)
-- 온보딩 완료 여부 및 추적 모드 DataStore 저장/복원
-- 클릭 유지시간/커서 스무딩 설정값 실시간 조절 + 저장
-- 캘리브레이션 모드(중앙 유지 샘플링)로 커서 오프셋 자동 보정
-- X/Y 스케일 슬라이더로 캘리브레이션 2.0 미세조정
-- 캘리브레이션 리셋 버튼 제공(오프셋/스케일 초기화)
-- 캘리브레이션 2-step 위저드(중앙 고정 -> 가장자리 트레이스) 지원
-- Vision 입력 모드 FAST/BALANCED/QUALITY 전환 지원
-- Vision 모드별 성능 샘플 이벤트(`analyzer_metrics_sample`) 수집
-- 세션 종료 시 mode별 성능 요약(perf_summary) 이벤트 포함
-- 세션 종료 요약이 진단 패널에도 멀티라인으로 표시
-- 세션 히스토리(최근 5회) DataStore 영속화 + 앱 재시작 복원
-- 세션 히스토리 모드 필터(ALL/DUMMY/CAMERA) 지원
-- 세션 히스토리 정렬 옵션(최신순/오래된순) 및 필터 결과 건수 표시
-- 세션 히스토리 필터/선택 상태 유지(`rememberSaveable`) 및 필터 변경 시 인덱스 안전 보정
-- 히스토리 항목 클릭 시 햅틱 피드백 + 선택 항목 배경 하이라이트 제공
-- 성능 경고 임계치(avg/drop) 설정 슬라이더 + 샘플 칩 미리보기 제공
-- 임계치 프리셋(보수/균형/민감) 선택과 `CUSTOM` 상태 표시 지원
-- 기기군별 권장 시작 프리셋(저가형=보수, 중급형=균형, 고성능형=민감) 가이드 반영
-- pinch 히스테리시스 + 0.5초 홀드 클릭 + debounce
-- CameraX 분석 주기 제한(추적 여부 기반) + ROI 적응형 갱신 + 디버그 지표 표시
-- lifecycle 대응(앱 pause/resume 시 세션 정리/재개)
-- 세션 KPI 요약 로그(사용시간/클릭 수/손 미검출 횟수) 수집
-- 세션 KPI에 tracked frame 수 포함
-- Firebase Analytics/Crashlytics sink 연동(설정 미완료 시 자동 안전 fallback)
-- Remote Config 가용 상태(`remoteConfigAvailable`) 기반 설정 화면 경고 표시
-- 세션 히스토리 저장 포맷 JSON 직렬화 적용
-- perf 요약 파싱 실패 시 `PARSE_ERR` fallback 칩으로 이상 데이터 탐지
-- `perf_parse_error` telemetry에 화면/필터/정렬 메타데이터 포함
-- mode stats 칩에 지연/드롭 임계치 기반 경고 색상 적용
-- 임계치 값은 DataStore에 저장되어 재실행 후에도 유지
-- 프리셋 적용 이벤트 `perf_threshold_preset_applied` 수집
-- 프리셋 적용 시 스낵바 스타일 피드백 + 적용 전/후 임계치 diff 텍스트 표시
-- 프리셋 재적용으로 값 변화가 없으면 `변경 없음` 중립 색상 피드백 제공
-- 프리셋 버튼 연타는 500ms rate-limit으로 제한되며, 제한 시 남은 대기(ms) 안내 + `perf_preset_rate_limited`(remaining_ms) telemetry
-- 프리셋 성공 적용 직후 500ms 동안 보수/균형/민감 칩 비활성화로 연타 방지
+---
 
-## 디버그 검증 시나리오
+## 📚 추가 문서
 
-1. 앱 실행 후 카메라 권한 허용
-2. 중앙 버튼으로 에어터치 활성화
-3. 모드 칩을 눌러 `더미 모드 ↔ 실좌표 모드(카메라)` 전환
-4. 하단 인디케이터에서 `손 인식 중/클릭 준비/클릭 실행` 상태 변화 확인
-5. 디버그 텍스트에서 `frame/drop/ms/roi`가 갱신되는지 확인
+| 문서 | 내용 |
+|------|------|
+| [`docs/PRD.md`](docs/PRD.md) | 제품 기획·KPI·MVP/확장 범위 |
+| [`docs/TECH_SPEC.md`](docs/TECH_SPEC.md) | 아키텍처, 성능, 안정성 정책 |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | 발생 이슈 누적 로그(원인·해결·회귀방지) |
+| [`docs/RISK_AND_FAILURE_ANALYSIS.md`](docs/RISK_AND_FAILURE_ANALYSIS.md) | 정확도/발열/배터리/권한 UX 리스크와 완화책 |
+| [`docs/COMMERCIALIZATION_NEXT_STEPS.md`](docs/COMMERCIALIZATION_NEXT_STEPS.md) | 상용화 확장 로드맵 |
+| [`docs/FIREBASE_SETUP.md`](docs/FIREBASE_SETUP.md) | Firebase 연동 가이드(선택) |
 
-## MediaPipe 모델
+---
 
-- `app/src/main/assets/hand_landmarker.task` — 빌드 시 없으면 `downloadHandLandmarkerModel` 태스크가 자동 다운로드(`preBuild` 연동).
-- 카메라 모드에서 모델 로드 여부가 메인 화면에 표시됩니다.
+## 🔐 프라이버시
 
-## 매크로
+- 카메라 프레임은 **온디바이스 추론**에만 사용하며, 원본 이미지는 저장하거나 전송하지 않습니다.
+- Firebase 연동(Analytics/Crashlytics/Remote Config)은 선택 사항이며, 설정하지 않아도 Logcat 기반 로깅으로 자동 폴백됩니다.
 
-- 「매크로 등록하기」에서 기록 시작 → 에어 클릭으로 탭 위치 누적 → 이름 입력 후 저장(DataStore `macros_json`).
-- 재생: 커서가 저장 좌표를 순서대로 이동하며 클릭 플래시(실제 OS 터치 주입은 미포함).
+---
 
-## 다음 단계
+## 🤝 기여
 
-1. 기기별 성능 튜닝(ROI 크기, confidence, 분석 주기, 전면 카메라 회전 보정)
-2. 매크로 재생 시 Accessibility/GestureDescription 등 실제 터치 시뮬 검토
-3. `docs/COMMERCIALIZATION_NEXT_STEPS.md` 순서로 제품화 확장
+이슈와 PR을 환영합니다. 동작이나 성능 문제를 보고할 때는 `docs/TROUBLESHOOTING.md`의 템플릿(증상, 재현 방법, 원인, 해결, 검증, 회귀 방지, Go/No-Go)에 맞춰 남겨 주시면 더 빠르게 확인할 수 있습니다.
+
+---
+
+## 📝 License
+
+이 프로젝트는 학술/포트폴리오 목적의 MVP입니다. 별도 명시가 없다면 [MIT License](https://opensource.org/licenses/MIT)에 준해 개인 학습용으로 자유롭게 참고할 수 있습니다.
+
+---
+
+<div align="center">
+
+**Aura**: 손을 들면 화면이 따라옵니다.  
+Made with Jetpack Compose · CameraX · MediaPipe.
+
+</div>

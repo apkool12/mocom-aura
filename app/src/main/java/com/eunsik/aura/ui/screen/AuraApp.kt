@@ -221,6 +221,8 @@ fun AuraApp() {
                     onOpenGuide = viewModel::openGuideOverlay,
                     sessionPerfSummary = uiState.sessionPerfSummary,
                     mediaPipeModelLoaded = uiState.mediaPipeModelLoaded,
+                    accessibilityTouchEnabled = uiState.accessibilityTouchEnabled,
+                    onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
                     macros = uiState.macros,
                     isMacroRecording = uiState.isMacroRecording,
                     macroRecordingTapCount = uiState.macroRecordingTapCount,
@@ -320,6 +322,8 @@ private fun AuraMainContent(
     onOpenGuide: () -> Unit,
     sessionPerfSummary: SessionPerfSummary,
     mediaPipeModelLoaded: Boolean?,
+    accessibilityTouchEnabled: Boolean,
+    onOpenAccessibilitySettings: () -> Unit,
     macros: List<AuraMacro>,
     isMacroRecording: Boolean,
     macroRecordingTapCount: Int,
@@ -398,6 +402,20 @@ private fun AuraMainContent(
                     },
                     color = AuraTextPrimary
                 )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (accessibilityTouchEnabled) {
+                    "실제 터치: 접근성 권한 켜짐"
+                } else {
+                    "실제 터치: 접근성 권한 필요"
+                },
+                color = if (accessibilityTouchEnabled) AuraSuccess else AuraWarning,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(onClick = onOpenAccessibilitySettings) {
+                Text("실제 터치 권한 열기", color = AuraTextPrimary)
             }
 
             if (!errorMessage.isNullOrBlank()) {

@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -26,13 +25,14 @@ import com.eunsik.aura.camera.CameraPreviewController
 import com.eunsik.aura.camera.HandLandmarkAnalyzer
 import com.eunsik.aura.domain.config.AnalysisConfig
 import com.eunsik.aura.data.hand.MediaPipeHandLandmarkSource
+import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
 import com.eunsik.aura.domain.model.VisionInputMode
 import com.eunsik.aura.ui.theme.AuraGlowCyan
 import com.eunsik.aura.ui.theme.AuraGlowPink
 
 /**
- * 상단 PiP: 카메라 미리보기 + 엄지–검지 파이프(스트로크)만 오버레이.
+ * 상단 PiP: 카메라 미리보기 + MediaPipe 손 관절 스켈레톤 오버레이.
  * 좌표는 분석 프레임 비율에 맞춰 FIT_CENTER에 근사 매핑한다.
  */
 @Composable
@@ -110,29 +110,59 @@ fun CameraPipSection(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val boxW = size.width
                 val boxH = size.height
-                val thumb = normToPreviewOffset(
-                    lm.thumbTip.x, lm.thumbTip.y,
-                    boxW, boxH, analysisImageWidth, analysisImageHeight
-                )
-                val index = normToPreviewOffset(
-                    lm.indexFingerTip.x, lm.indexFingerTip.y,
-                    boxW, boxH, analysisImageWidth, analysisImageHeight
-                )
-                val stroke = (if (isPinching) 16.dp else 11.dp).toPx()
-                val joint = stroke * 0.55f
-                drawLine(
-                    brush = Brush.linearGradient(
-                        colors = listOf(AuraGlowCyan, AuraGlowPink),
+                val points = lm.points.takeIf { it.size >= HandLandmarkTopology.LANDMARK_COUNT }
+                val lineStroke = (if (isPinching) 4.5.dp else 3.dp).toPx()
+                val jointRadius = (if (isPinching) 4.8.dp else 3.4.dp).toPx()
+                val lineColor = if (isPinching) AuraGlowPink else AuraGlowCyan
+                if (points != null) {
+                    val offsets = points.map { point ->
+                        normToPreviewOffset(
+                            nx = point.x,
+                            ny = point.y,
+                            boxW = boxW,
+                            boxH = boxH,
+                            imageW = analysisImageWidth,
+                            imageH = analysisImageHeight,
+                            rotationDegrees = lm.sourceRotationDegrees
+                        )
+                    }
+                    HandLandmarkTopology.connections.forEach { (from, to) ->
+                        drawLine(
+                            color = lineColor.copy(alpha = 0.86f),
+                            start = offsets[from],
+                            end = offsets[to],
+                            strokeWidth = lineStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    offsets.forEachIndexed { index, offset ->
+                        val color = when (index) {
+                            4 -> AuraGlowCyan
+                            8 -> AuraGlowPink
+                            else -> Color.White.copy(alpha = 0.78f)
+                        }
+                        val radius = if (index == 4 || index == 8) jointRadius * 1.35f else jointRadius
+                        drawCircle(color = color, radius = radius, center = offset)
+                    }
+                } else {
+                    val thumb = normToPreviewOffset(
+                        lm.thumbTip.x, lm.thumbTip.y,
+                        boxW, boxH, analysisImageWidth, analysisImageHeight, lm.sourceRotationDegrees
+                    )
+                    val index = normToPreviewOffset(
+                        lm.indexFingerTip.x, lm.indexFingerTip.y,
+                        boxW, boxH, analysisImageWidth, analysisImageHeight, lm.sourceRotationDegrees
+                    )
+                    drawLine(
+                        color = lineColor.copy(alpha = 0.9f),
                         start = thumb,
-                        end = index
-                    ),
-                    start = thumb,
-                    end = index,
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = AuraGlowCyan, radius = joint, center = thumb)
-                drawCircle(color = AuraGlowPink, radius = joint, center = index)
+                        end = index,
+                        strokeWidth = (if (isPinching) 8.dp else 6.dp).toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = AuraGlowCyan, radius = jointRadius * 1.6f, center = thumb)
+                    drawCircle(color = AuraGlowPink, radius = jointRadius * 1.6f, center = index)
+                }
             }
         }
     }
@@ -151,12 +181,16 @@ private fun normToPreviewOffset(
     boxW: Float,
     boxH: Float,
     imageW: Int,
-    imageH: Int
+    imageH: Int,
+    rotationDegrees: Int
 ): Offset {
     if (imageW <= 0 || imageH <= 0 || boxW <= 0f || boxH <= 0f) {
         return Offset(nx * boxW, ny * boxH)
     }
-    val imageAspect = imageW.toFloat() / imageH.toFloat()
+    val rotated = ((rotationDegrees % 180) + 180) % 180 != 0
+    val displayImageW = if (rotated) imageH else imageW
+    val displayImageH = if (rotated) imageW else imageH
+    val imageAspect = displayImageW.toFloat() / displayImageH.toFloat()
     val boxAspect = boxW / boxH
     val dispW: Float
     val dispH: Float

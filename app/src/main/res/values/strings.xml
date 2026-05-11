@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aura</string>
+    <string name="aura_accessibility_service_label">Aura Air Touch</string>
+    <string name="aura_accessibility_service_description">
+        Aura가 손 제스처로 화면 탭을 실행할 수 있게 합니다. 카메라 프레임은 기기에 저장하거나 전송하지 않습니다.
+    </string>
+</resources>
