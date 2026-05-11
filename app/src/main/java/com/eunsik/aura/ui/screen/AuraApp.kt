@@ -5,11 +5,24 @@ import android.app.Application
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.animateColor
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,14 +81,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.res.painterResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -104,6 +123,7 @@ import com.eunsik.aura.ui.viewmodel.AuraScreen
 import com.eunsik.aura.ui.viewmodel.SessionPerfSummary
 import com.eunsik.aura.ui.viewmodel.AuraViewModel
 import com.eunsik.aura.ui.viewmodel.AuraViewModelFactory
+import com.eunsik.aura.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,6 +141,7 @@ fun AuraApp() {
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var showSplash by remember { mutableStateOf(true) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -148,15 +169,23 @@ fun AuraApp() {
         modifier = Modifier.fillMaxSize(),
         color = Color.Transparent
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(AuraBackgroundStart, AuraBackgroundEnd)
-                    )
-                )
-        ) {
+        Crossfade(
+            targetState = showSplash,
+            animationSpec = tween(durationMillis = 1000), // 1초 동안 부드럽게 전환
+            label = "SplashToMainTransition"
+        ) { isSplashing ->
+            if (isSplashing) {
+                AuraSplashScreen(onFinished = { showSplash = false })
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(AuraBackgroundStart, AuraBackgroundEnd)
+                            )
+                        )
+                ) {
             if (!uiState.isOnboardingDone || uiState.showGuideOverlay) {
                 AuraOnboardingOverlay(
                     onStart = {
@@ -267,6 +296,8 @@ fun AuraApp() {
         }
     }
 }
+}
+}
 
 @Composable
 private fun AuraOnboardingOverlay(onStart: () -> Unit) {
@@ -338,26 +369,47 @@ private fun AuraMainContent(
     var deleteMacroId by remember { mutableStateOf<String?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // 로고 버튼을 Column과 완전히 분리하여 화면 정중앙에 '고정'시킵니다.
+        // 위에 글씨가 몇 줄이 생기든 밀리지 않습니다.
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedAuraLogo(
+                isActive = isAirTouchEnabled,
+                onClick = onToggleAirTouch
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 28.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Spacer(modifier = Modifier.size(48.dp)) // Placeholder for balance
+                // 정중앙에 위치하는 그라데이션 텍스트
                 Text(
                     text = "Aura",
-                    color = AuraTextPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 1.2.sp
+                    style = TextStyle(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color(0xFFFFFFFF), Color(0xFF999999))
+                        ),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraLight, // CSS weight 200에 해당
+                        textAlign = TextAlign.Center
+                    )
                 )
-                Row {
+
+                // 우측 끝에 고정되는 버튼들
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
                     IconButton(onClick = onOpenGuide) {
                         Icon(Icons.Filled.Help, contentDescription = "help", tint = AuraTextPrimary)
                     }
@@ -367,13 +419,17 @@ private fun AuraMainContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (isAirTouchEnabled) "에어 모션 활성화" else "길게 눌러서 활성화",
-                color = AuraTextSecondary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Light,
-                letterSpacing = 0.5.sp
+                style = TextStyle(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color(0xFFFFFFFF), Color(0xFF999999))
+                    ),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraLight,
+                    textAlign = TextAlign.Center
+                )
             )
 
             if (!hasCameraPermission) {
@@ -428,12 +484,8 @@ private fun AuraMainContent(
                 )
             }
 
+            // 남은 공간을 밀어내서 하단 버튼들을 맨 아래로 보냅니다.
             Spacer(modifier = Modifier.weight(1f))
-            AuraActivationButton(
-                active = isAirTouchEnabled,
-                onClick = onToggleAirTouch
-            )
-            Spacer(modifier = Modifier.weight(1.5f))
             
             BottomCardButton(title = "매크로 등록하기", onClick = { showMacroPanel = true })
             Spacer(modifier = Modifier.height(16.dp))
@@ -1404,4 +1456,222 @@ private fun AuraCursorOverlay(
             center = androidx.compose.ui.geometry.Offset(px, py)
         )
     }
+}
+
+@Composable
+fun AnimatedAuraLogo(isActive: Boolean, onClick: () -> Unit) {
+    // 자연스럽고 예쁜 애니메이션을 위해 updateTransition 사용
+    val transition = updateTransition(targetState = isActive, label = "LogoTransition")
+
+    // 터치 전(false)이 밝은색, 터치 후(true)가 어두운색
+    val glowTopColor by transition.animateColor(
+        label = "GlowTop",
+        transitionSpec = { tween(1000, easing = FastOutSlowInEasing) }
+    ) { state: Boolean ->
+        if (!state) Color(0xFFFF7BCA) else Color.Black
+    }
+
+    val glowBottomColor by transition.animateColor(
+        label = "GlowBottom",
+        transitionSpec = { tween(1000, easing = FastOutSlowInEasing) }
+    ) { state: Boolean ->
+        if (!state) Color(0x75FFC56F) else Color(0xFF240202)
+    }
+
+    // 솔리드 원(가운데 선명한 원)의 색상
+    val circleColor by transition.animateColor(
+        label = "CircleColor",
+        transitionSpec = { tween(1000, easing = FastOutSlowInEasing) }
+    ) { state: Boolean ->
+        if (!state) Color.White else Color(0xFF1A1A1A) // 어두운 색상은 진한 회색/검정으로 설정
+    }
+
+    // 원의 크기
+    val circleSize by transition.animateDp(
+        label = "CircleSize",
+        transitionSpec = { tween(1000, easing = FastOutSlowInEasing) }
+    ) { state ->
+        if (!state) 282.dp else 265.dp
+    }
+
+    // 로고 이미지 크기
+    val logoWidth = 113.dp
+    val logoHeight = 165.dp
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(24.dp) // 터치 영역 및 글로우가 퍼질 여유 공간 확보
+    ) {
+        // 1. 맨 뒤에 깔리는 은은한 이펙트 (Glow Layer)
+        // 실제 원의 크기(circleSize)와 똑같이 그리고, 블러를 줘서 밖으로 은은하게 퍼져나가게 합니다.
+        Box(
+            modifier = Modifier
+                .size(circleSize + 40.dp)
+                .blur(20.dp)
+                .padding(20.dp)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(glowTopColor, glowBottomColor)
+                    ),
+                    shape = CircleShape
+                )
+        )
+
+        // 2. 중간에 깔리는 선명한 원 (Solid Circle Layer - 블러 없음)
+        Box(
+            modifier = Modifier
+                .size(circleSize)
+                .background(color = circleColor, shape = CircleShape)
+        )
+
+        // 3. 맨 위에 올라가는 로고 이미지
+        Crossfade(
+            targetState = isActive,
+            animationSpec = tween(800, easing = FastOutSlowInEasing),
+            label = "LogoImage"
+        ) { state ->
+            Image(
+                painter = painterResource(id = if (!state) R.drawable.aura_main_1 else R.drawable.aura_main_2),
+                contentDescription = "Aura Logo",
+                modifier = Modifier.size(width = logoWidth, height = logoHeight)
+            )
+        }
+    }
+}
+
+@Composable
+fun AuraSplashScreen(onFinished: () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    
+    // 3개의 경로를 순차적으로 그리기 위해 0f ~ 3f까지 애니메이션 (약 2.5초)
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 3f,
+            animationSpec = tween(durationMillis = 2500, easing = FastOutSlowInEasing)
+        )
+        kotlinx.coroutines.delay(800) // 모두 그려진 후 여운을 위해 잠시 대기
+        onFinished()
+    }
+
+    // SVG 경로 데이터를 Compose Path로 변환 (제공해주신 최신 SVG 데이터 기준)
+    val pathA_Body = remember {
+        Path().apply {
+            moveTo(6.50063f, 140.309f)
+            cubicTo(20.941f, 86.5238f, 42.9415f, 6.60286f, 43.4774f, 2.58364f)
+            cubicTo(44.0133f, -1.43557f, 80.4542f, 140.309f, 80.4542f, 140.309f)
+        }
+    }
+    val pathA_Bar = remember {
+        Path().apply {
+            moveTo(13.2057f, 62.2168f)
+            lineTo(76.6941f, 29.9487f)
+        }
+    }
+    val pathR_Body = remember {
+        Path().apply {
+            moveTo(45.0546f, 77.0122f)
+            cubicTo(45.0546f, 77.0122f, 80.8161f, 137.784f, 61.3544f, 141.376f)
+            cubicTo(41.8926f, 144.968f, 46.8945f, 47.7083f, 96.5006f, 68.1988f)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF212121))
+    ) {
+        // 1. 로고 애니메이션 (화면 전체를 도화지로 사용)
+        Canvas(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val p = progress.value
+            val baseScale = 3.5f // 요청하신 대형 사이즈
+            val finalScale = baseScale * density // 화면 밀도까지 고려한 최종 스케일
+            val strokeWidth = 1.5.dp.toPx() // 요청하신 얇은 선 두께
+            
+            val logoWidth = 103f * finalScale
+            val logoHeight = 152f * finalScale
+            
+            // 화면 전체 크기(size.width, size.height) 기준으로 정확히 중앙 여백 계산
+            val dx = (size.width - logoWidth) / 2f
+            val dy = (size.height - logoHeight) / 2f
+            
+            // 그라데이션 브러시 설정 (SVG 데이터와 일치)
+            val barBrush = Brush.verticalGradient(
+                colors = listOf(Color.White, Color(0xFF5B5858)),
+                startY = 29.9487f,
+                endY = 62.2168f
+            )
+            val rBrush = Brush.verticalGradient(
+                colors = listOf(Color.White, Color(0xFF999999)),
+                startY = 65.3596f,
+                endY = 141.473f
+            )
+            
+            // 계산된 여백(dx, dy)만큼 이동한 후, 로고 스케일 적용
+            translate(left = dx, top = dy) {
+                scale(scale = finalScale, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                    // 1단계: A 몸통 (0.0 ~ 1.0) - 흰색
+                    if (p > 0f) {
+                        drawPathSegment(pathA_Body, p.coerceIn(0f, 1f), SolidColor(Color.White), strokeWidth / finalScale)
+                    }
+                    // 2단계: A 짝대기 (1.0 ~ 2.0) - 그라데이션
+                    if (p > 1f) {
+                        drawPathSegment(pathA_Bar, (p - 1f).coerceIn(0f, 1f), barBrush, strokeWidth / finalScale)
+                    }
+                    // 3단계: r 몸통 (2.0 ~ 3.0) - 그라데이션
+                    if (p > 2f) {
+                        drawPathSegment(pathR_Body, (p - 2f).coerceIn(0f, 1f), rBrush, strokeWidth / finalScale)
+                    }
+                }
+            }
+        }
+        
+        // 2. 하단 슬로건 텍스트
+        Text(
+            text = "Advanced User Remote Action",
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 64.dp),
+            style = TextStyle(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color(0xFFFFFFFF), Color(0xFF999999))
+                ),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.W100,
+                textAlign = TextAlign.Center,
+                letterSpacing = 1.5.sp
+            )
+        )
+    }
+}
+
+// 경로의 특정 부분까지만 그리는 헬퍼 함수
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPathSegment(
+    path: Path,
+    progress: Float,
+    brush: Brush,
+    strokeWidth: Float
+) {
+    val pathMeasure = PathMeasure()
+    pathMeasure.setPath(path, false)
+    val totalLength = pathMeasure.length
+    val segmentPath = Path()
+    pathMeasure.getSegment(0f, totalLength * progress, segmentPath, true)
+    
+    drawPath(
+        path = segmentPath,
+        brush = brush,
+        style = Stroke(
+            width = strokeWidth, 
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+    )
 }
