@@ -3,7 +3,9 @@ package com.eunsik.aura.domain.usecase
 import com.eunsik.aura.domain.filter.LowPassFilter2D
 import com.eunsik.aura.domain.gesture.GestureDetector
 import com.eunsik.aura.domain.gesture.GestureStateMachine
+import com.eunsik.aura.domain.gesture.IndexTapGestureDetector
 import com.eunsik.aura.domain.model.FingerPoint
+import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
 import com.eunsik.aura.domain.model.HandRecognitionState
 
@@ -17,27 +19,43 @@ data class TrackingDecision(
 
 class ProcessHandLandmarksUseCase(
     private val detector: GestureDetector,
+    private val tapDetector: IndexTapGestureDetector = IndexTapGestureDetector(),
     private val stateMachine: GestureStateMachine = GestureStateMachine(),
     private val cursorFilter: LowPassFilter2D = LowPassFilter2D()
 ) {
     fun execute(landmarks: HandLandmarks, nowMs: Long): TrackingDecision {
-        val result = detector.process(
-            thumbTip = landmarks.thumbTip,
-            indexFingerTip = landmarks.indexFingerTip,
-            currentTimeMs = nowMs
-        )
-        val filtered = cursorFilter.apply(
-            FingerPoint(result.smoothedIndexTip.x, result.smoothedIndexTip.y)
-        )
+        val hasFullPoints = landmarks.points.size >= HandLandmarkTopology.LANDMARK_COUNT
+
+        val isPinching: Boolean
+        val isClickTriggered: Boolean
+        val rawTip: FingerPoint
+
+        if (hasFullPoints) {
+            val tapResult = tapDetector.process(landmarks.points, nowMs)
+            isPinching = tapResult.isCurled
+            isClickTriggered = tapResult.isTapTriggered
+            rawTip = tapResult.smoothedIndexTip
+        } else {
+            val result = detector.process(
+                thumbTip = landmarks.thumbTip,
+                indexFingerTip = landmarks.indexFingerTip,
+                currentTimeMs = nowMs
+            )
+            isPinching = result.isPinching
+            isClickTriggered = result.isClickTriggered
+            rawTip = result.smoothedIndexTip
+        }
+
+        val filtered = cursorFilter.apply(FingerPoint(rawTip.x, rawTip.y))
         val state = stateMachine.transition(
             handDetected = landmarks.isHandDetected,
-            isPinching = result.isPinching,
-            clickTriggered = result.isClickTriggered
+            isPinching = isPinching,
+            clickTriggered = isClickTriggered
         )
         return TrackingDecision(
             recognitionState = state,
-            isPinching = result.isPinching,
-            isClickTriggered = result.isClickTriggered,
+            isPinching = isPinching,
+            isClickTriggered = isClickTriggered,
             cursorX = filtered.x,
             cursorY = filtered.y
         )

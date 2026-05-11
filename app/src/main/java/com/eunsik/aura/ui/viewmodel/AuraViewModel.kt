@@ -2,7 +2,10 @@ package com.eunsik.aura.ui.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import android.util.Size
+import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eunsik.aura.camera.AnalyzerMetrics
@@ -22,6 +25,7 @@ import com.eunsik.aura.domain.config.GestureConfig
 import com.eunsik.aura.domain.filter.LowPassFilter2D
 import com.eunsik.aura.domain.gesture.GestureDetector
 import com.eunsik.aura.domain.gesture.GestureStateMachine
+import com.eunsik.aura.domain.gesture.IndexTapGestureDetector
 import com.eunsik.aura.domain.macro.AuraMacro
 import com.eunsik.aura.domain.macro.AuraMacroJson
 import com.eunsik.aura.domain.macro.MacroTap
@@ -830,8 +834,11 @@ class AuraViewModel(
             }
         }
 
-        val scaledX = 0.5f + (decision.cursorX - 0.5f) * _uiState.value.calibrationScaleX
-        val scaledY = 0.5f + (decision.cursorY - 0.5f) * _uiState.value.calibrationScaleY
+        val arCorrected = applyAspectRatioCorrection(
+            decision.cursorX, decision.cursorY, landmarks.sourceRotationDegrees
+        )
+        val scaledX = 0.5f + (arCorrected.x - 0.5f) * _uiState.value.calibrationScaleX
+        val scaledY = 0.5f + (arCorrected.y - 0.5f) * _uiState.value.calibrationScaleY
         val calibratedX = (scaledX + _uiState.value.calibrationOffsetX).coerceIn(0f, 1f)
         val calibratedY = (scaledY + _uiState.value.calibrationOffsetY).coerceIn(0f, 1f)
 
@@ -997,9 +1004,56 @@ class AuraViewModel(
         )
         return ProcessHandLandmarksUseCase(
             detector = detector,
+            tapDetector = IndexTapGestureDetector(),
             stateMachine = GestureStateMachine(),
             cursorFilter = LowPassFilter2D(alpha = smoothingAlpha)
         )
+    }
+
+    private fun applyAspectRatioCorrection(
+        nx: Float, ny: Float, rotationDegrees: Int
+    ): FingerPoint {
+        val s = _uiState.value
+        val imgW = s.analysisImageWidth
+        val imgH = s.analysisImageHeight
+        if (imgW <= 0 || imgH <= 0) return FingerPoint(nx, ny)
+
+        val rotated = ((rotationDegrees % 180) + 180) % 180 != 0
+        val camW = if (rotated) imgH else imgW
+        val camH = if (rotated) imgW else imgH
+        val camAspect = camW.toFloat() / camH.toFloat()
+
+        val screen = screenSize()
+        if (screen.width <= 0 || screen.height <= 0) return FingerPoint(nx, ny)
+        val screenAspect = screen.width.toFloat() / screen.height.toFloat()
+
+        val ratioX: Float
+        val ratioY: Float
+        if (camAspect > screenAspect) {
+            ratioX = screenAspect / camAspect
+            ratioY = 1f
+        } else {
+            ratioX = 1f
+            ratioY = camAspect / screenAspect
+        }
+        val correctedX = (0.5f + (nx - 0.5f) * ratioX).coerceIn(0f, 1f)
+        val correctedY = (0.5f + (ny - 0.5f) * ratioY).coerceIn(0f, 1f)
+        return FingerPoint(correctedX, correctedY)
+    }
+
+    private fun screenSize(): Size {
+        val wm = getApplication<Application>().getSystemService(WindowManager::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            Size(bounds.width(), bounds.height())
+        } else {
+            @Suppress("DEPRECATION")
+            val display = wm.defaultDisplay
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getRealMetrics(metrics)
+            Size(metrics.widthPixels, metrics.heightPixels)
+        }
     }
 
     private data class ModePerfStat(

@@ -8,7 +8,7 @@ import kotlin.math.sin
 
 /**
  * 발표/시연용으로 손 좌표를 가짜로 생성한다.
- * index finger는 원형 궤도로 이동하고, pinch는 주기적으로 발생한다.
+ * 검지 탭 제스처 감지기와 호환되도록 주기적으로 검지를 "구부렸다 펴는" 동작을 생성.
  */
 class DummyHandLandmarkSource {
     private var t: Float = 0f
@@ -18,24 +18,37 @@ class DummyHandLandmarkSource {
         val cx = 0.5f + 0.28f * cos(t)
         val cy = 0.45f + 0.20f * sin(t * 1.1f)
 
-        val pinchPhase = ((t % (2f * Math.PI)).toFloat())
-        val pinchScale = if (pinchPhase in 1.6f..2.4f) 0.015f else 0.08f
+        val wrist = FingerPoint(
+            (cx - 0.08f).coerceIn(0f, 1f),
+            (cy + 0.18f).coerceIn(0f, 1f)
+        )
 
-        val indexTip = FingerPoint(cx, cy)
-        val thumbTip = FingerPoint(cx + pinchScale, cy + pinchScale * 0.5f)
+        val tapPhase = ((t % (2f * Math.PI)).toFloat())
+        val isCurling = tapPhase in 1.6f..2.2f
+        val indexTip = if (isCurling) {
+            FingerPoint(cx, (cy + 0.06f).coerceIn(0f, 1f))
+        } else {
+            FingerPoint(cx, cy)
+        }
+        val thumbTip = FingerPoint(
+            (cx + 0.10f).coerceIn(0f, 1f),
+            (cy + 0.04f).coerceIn(0f, 1f)
+        )
+
         return HandLandmarks(
             indexFingerTip = indexTip,
             thumbTip = thumbTip,
-            points = syntheticHandPoints(indexTip, thumbTip),
+            points = syntheticHandPoints(wrist, indexTip, thumbTip, isCurling),
             isHandDetected = true
         )
     }
 
-    private fun syntheticHandPoints(indexTip: FingerPoint, thumbTip: FingerPoint): List<FingerPoint> {
-        val wrist = FingerPoint(
-            (indexTip.x - 0.08f).coerceIn(0f, 1f),
-            (indexTip.y + 0.18f).coerceIn(0f, 1f)
-        )
+    private fun syntheticHandPoints(
+        wrist: FingerPoint,
+        indexTip: FingerPoint,
+        thumbTip: FingerPoint,
+        isCurling: Boolean
+    ): List<FingerPoint> {
         val points = MutableList(HandLandmarkTopology.LANDMARK_COUNT) { wrist }
 
         fun lerp(a: FingerPoint, b: FingerPoint, t: Float): FingerPoint =
@@ -49,10 +62,18 @@ class DummyHandLandmarkSource {
         points[2] = lerp(wrist, thumbTip, 0.55f)
         points[3] = lerp(wrist, thumbTip, 0.75f)
         points[4] = thumbTip
-        points[5] = lerp(wrist, indexTip, 0.34f)
-        points[6] = lerp(wrist, indexTip, 0.58f)
-        points[7] = lerp(wrist, indexTip, 0.80f)
+
+        val indexMcp = lerp(wrist, indexTip, 0.34f)
+        points[5] = indexMcp
+        if (isCurling) {
+            points[6] = lerp(indexMcp, indexTip, 0.25f)
+            points[7] = lerp(indexMcp, indexTip, 0.55f)
+        } else {
+            points[6] = lerp(wrist, indexTip, 0.58f)
+            points[7] = lerp(wrist, indexTip, 0.80f)
+        }
         points[8] = indexTip
+
         listOf(9, 13, 17).forEachIndexed { finger, base ->
             val tip = FingerPoint(
                 (indexTip.x + 0.045f * (finger + 1)).coerceIn(0f, 1f),

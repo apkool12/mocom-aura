@@ -285,3 +285,41 @@
 - **Go/No-Go**
   - 접근성 권한 ON 상태에서도 `dispatchGesture()` 실패율이 5%를 넘으면 화면 좌표 변환/권한 상태 감지를 재검토
   - 터치 주입 후 `AnalyzerMetrics.lastProcessMs` p95가 35ms를 초과하거나 `drop/frame`이 0.05를 넘으면 매크로 재생 간격과 분석 주기를 재조정
+
+---
+
+## TS-20260511-004 — 카메라↔화면 비율 불일치 + 핀치 대신 검지 탭 제스처
+
+- **ID**: TS-20260511-004
+- **증상**
+  - 손을 카메라에서 가로로 크게 움직여도 커서는 비례적으로 이동하지 않음 (비율 어긋남)
+  - 클릭하려면 엄지+검지 핀치(0.5초 홀드)가 필요해 조작이 부자연스러움
+  - 검지로 "톡" 탭 시늉을 해도 아무 반응 없음
+- **영향 범위**
+  - 카메라/더미 추적 모드에서 커서 이동 정확도
+  - 클릭 제스처 UX 전반
+- **원인**
+  - 카메라 비율(예: 540×960 = 9:16)과 화면 비율(예: 1080×2400 = 9:20)이 달라, 0~1 좌표를 그대로 매핑하면 가로/세로 이동 감도가 비대칭
+  - `GestureDetector`가 엄지-검지 거리 기반 핀치만 감지하고, 검지 단독 구부림(탭) 제스처를 인식하지 못함
+- **해결**
+  - `AuraViewModel.applyAspectRatioCorrection()`에서 카메라 해상도(회전 보정 포함)와 실제 화면 크기의 비율을 비교해 좌표를 자동 보정
+  - `IndexTapGestureDetector` 추가: 검지 끝(8)↔검지 MCP(5) 거리를 손목(0)↔MCP(5) 거리로 나눈 비율을 추적, curl/extend 히스테리시스로 "구부렸다 폈을 때" 탭 한 번 발생
+  - `ProcessHandLandmarksUseCase`: 21개 랜드마크가 있으면 탭 감지기 사용, 없으면 기존 핀치 폴백
+  - `DummyHandLandmarkSource`: 주기적 검지 curl 시뮬레이션으로 더미 모드에서도 탭 동작 확인 가능
+  - 파일:
+    - `app/src/main/java/com/eunsik/aura/domain/gesture/IndexTapGestureDetector.kt`
+    - `app/src/main/java/com/eunsik/aura/domain/usecase/ProcessHandLandmarksUseCase.kt`
+    - `app/src/main/java/com/eunsik/aura/ui/viewmodel/AuraViewModel.kt`
+    - `app/src/main/java/com/eunsik/aura/data/hand/DummyHandLandmarkSource.kt`
+- **검증**
+  - `:app:compileDebugKotlin` 통과
+  - `:app:testDebugUnitTest` 통과
+  - IDE 진단: 변경 파일 linter error 0건
+  - 정량 기준: 클릭 제스처가 핀치(엄지+검지) → 검지 단독 탭으로 전환, 비율 보정 적용
+- **회귀 방지**
+  - 실기기에서 가로/세로 손 이동 시 커서 이동 비율이 체감상 1:1에 근사한지 확인
+  - 60초 세션 기준 검지 탭 인식률 ≥ 95%, 오탭률 < 2%, debounce 400ms
+  - curlThreshold/extendThreshold 조정 시 더미 모드와 실기기 양쪽에서 테스트
+- **Go/No-Go**
+  - 탭 인식률이 90% 미만이면 curlThreshold를 0.50~0.60 범위에서 재조정
+  - 비율 보정 후에도 커서가 3cm 이상 어긋나면 PreviewView 변환 행렬 기반 매핑으로 재설계
