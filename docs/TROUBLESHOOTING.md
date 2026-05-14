@@ -457,3 +457,37 @@
 - **Go/No-Go**
   - `liveStreamRecommended=true`가 빈번하고 p95 지연이 150ms 초과면 `RunningMode.LIVE_STREAM` 전환 Go
   - 전환 후 검출률이 90% 미만 또는 발열/배터리 체감 악화 시 No-Go(기존 VIDEO 모드 유지)
+---
+
+### TS-20260513-001: 외부 앱 제어 서비스(AuraOverlayService) 구현 중 빌드 및 런타임 이슈
+
+- **ID**: TS-20260513-001
+- **증상**
+  - `LifecycleService` 상속 시 `applicationContext`, `onDestroy` 등 기본 멤버가 `Unresolved reference`로 나타남.
+  - 빌드 성공 후에도 외부 앱 모드 활성화 시 커서가 나타나지 않거나 카메라 분석이 동작하지 않음.
+- **영향 범위**
+  - 외부 앱 에어 터치 제어 기능 전반
+- **재현 절차**
+  - `AuraOverlayService`를 `LifecycleService`로 구현하고 빌드 시도.
+  - 앱에서 \"외부 앱에서 사용\" 토글 활성화 후 홈 화면 이동.
+- **원인**
+  - `androidx.lifecycle:lifecycle-service` 의존성이 누락되어 `LifecycleService` 클래스를 정상적으로 참조할 수 없었음.
+  - CameraX의 `ImageAnalysis`는 `LifecycleOwner`가 `RESUMED` 상태일 때만 분석 콜백을 호출하는데, 일반적인 `Service` 생명주기 처리만으로는 이 상태에 도달하지 못함.
+- **해결**
+  - **의존성 회피**: `LifecycleService` 대신 표준 `Service`를 상속받고 `LifecycleRegistry`를 통해 `LifecycleOwner`를 직접 구현.
+  - **상태 강제 전이**: `onCreate` 및 `onStartCommand`에서 `handleLifecycleEvent(Lifecycle.Event.ON_RESUME)`를 호출하여 CameraX 분석기가 즉시 동작하도록 유도.
+  - **UI 동기화**: `AuraViewModel` 초기화 시 `ActivityManager.getRunningServices()`를 통해 서비스 실행 상태를 확인하여 UI 스위치 상태를 맞춤.
+  - **가이드 시각화**: 사용자의 요청에 따라 `AuraCursorOverlayView`에 손 관절(랜드마크) 스켈레톤 렌더링 추가.
+  - 파일:
+    - `app/src/main/java/com/eunsik/aura/service/AuraOverlayService.kt`
+    - `app/src/main/java/com/eunsik/aura/service/AuraCursorOverlayView.kt`
+    - `app/src/main/java/com/eunsik/aura/ui/viewmodel/AuraViewModel.kt`
+- **검증**
+  - `:app:assembleDebug` 성공
+  - 서비스 시작 시 `Toast` 메시지 출력 및 `Notification` 생성 확인
+  - 시스템 전역 오버레이에서 손 가이드(스켈레톤) 및 커서 렌더링 확인
+- **회귀 방지**
+  - 서비스 생명주기 변경 시 `ON_RESUME` 전이 누락 주의 (CameraX 바인딩 핵심)
+  - `Context` 참조 시 `this@AuraOverlayService` 또는 `applicationContext` 명시 권장
+- **Go/No-Go**
+  - 백그라운드에서 `AnalyzerMetrics.lastProcessMs` p95가 60ms를 초과하거나 과도한 발열 발생 시 분석 해상도 추가 하향 또는 분석 주기(FPS) 제한 검토
