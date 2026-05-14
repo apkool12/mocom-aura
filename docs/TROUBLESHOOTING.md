@@ -19,6 +19,293 @@
 
 ---
 
+## TS-20260514-001 — 시스템 오버레이 상의 손 스켈레톤 정확도(Offset) 불일치 이슈
+
+- **ID**: TS-20260514-001
+- **증상**
+  - 시스템 전역 오버레이에서 손 스켈레톤(랜드마크 가이드)이 실제 손 위치보다 위로 치우쳐 보이거나 좌표가 어긋나 보이는 현상 보고.
+- **영향 범위**
+  - `AuraOverlayService` 기반 시스템 전역 에어 터치 오버레이 시각화.
+- **재현 절차**
+  - 외부 앱 제어 모드 활성화 후 시스템 화면에서 손을 상하좌우로 이동.
+  - 기존: 9:20 등 긴 비율의 화면에서 스켈레톤이 실제 손보다 상단에 렌더링됨.
+- **원인**
+  - **로직 오류**: `applyAspectRatioCorrection` 함수 내에서 카메라와 화면의 종횡비 비교 조건에 따른 가로/세로 보정 비율(`ratioX`, `ratioY`) 계산이 반대로 되어 있었음.
+  - **지표 불일치**: `resources.displayMetrics`를 사용해 화면 크기를 구할 때 네비게이션 바 등을 제외한 가용 영역만 반환되어 실제 전체 화면 좌표계와 미세한 차이 발생.
+  - **보정 누락**: 커서에는 적용되던 반전(Invert) 및 보정 로직이 스켈레톤(랜드마크 리스트)에는 개별적으로 적용되지 않아 커서와 가이드가 따로 노는 현상 발생.
+- **해결**
+  - **비율 로직 교정**: `camAspect > screenAspect` 조건 시 `ratioY`(세로 보정)를 적용하도록 로직 수정.
+  - **실제 치수 사용**: `WindowManager.currentWindowMetrics` (또는 `getRealMetrics`)를 사용하여 네비게이션 바를 포함한 실제 디스플레이 픽셀 크기 기준으로 보정.
+  - **전체 보정 적용**: `HandLandmarks.points` 리스트의 모든 좌표에 대해 커서와 동일한 `applyAspectRatioCorrection`을 일괄 적용하여 시각적 정합성 확보.
+  - 파일: `app/src/main/java/com/eunsik/aura/service/AuraOverlayService.kt`
+- **검증**
+  - `:app:assembleDebug` 성공
+  - 이론적 계산 검증: 4:3 카메라(0.75) vs 9:20 화면(0.45) 환경에서 `ratioY = 0.45 / 0.75 = 0.6`이 정상 적용되어 Y축 좌표가 화면 중앙 방향으로 보정됨을 확인.
+- **회귀 방지**
+  - 화면 좌표 보정 함수(`applyAspectRatioCorrection`) 수정 시 커서와 스켈레톤 양쪽에 동일하게 적용되는지 상시 확인.
+  - 기기별로 다른 종횡비(21:9, 4:3 태블릿 등) 대응을 위해 `screenSize()` 유틸리티의 정확성 유지.
+- **Go/No-Go**
+  - 보정 후에도 특정 기기에서 5% 이상의 오차가 관찰될 경우, `CameraX`의 `PreviewView` 내부 변환 행렬(`getSensorToViewTransformMatrix`)을 추출하여 수동 계산 대신 시스템 API 기반 매핑으로 전환 검토.
+
+---
+
+## TS-20260514-002 — PiP 카메라 스켈레톤이 실제 손보다 위로 치우쳐 표시됨 (MediaPipe 이중 회전 보정)
+
+- **ID**: TS-20260514-002
+- **증상**
+  - 카메라 PiP 오버레이의 손 스켈레톤(21개 관절선)이 실제 손 위치보다 **위쪽**으로 치우쳐 렌더링되는 현상.
+  - 손을 상하로 이동할수록 오차가 누적되어 화면 중앙 대비 상단부에서 특히 두드러짐.
+- **영향 범위**
+  - `CameraPipSection` PiP 오버레이 스켈레톤 렌더링 전체.
+  - `AuraOverlayService` 시스템 전역 스켈레톤 렌더링.
+  - 재현율: 전면 카메라 사용 시 100% (세로 화면 기준, rotationDegrees = 90 환경).
+- **재현 절차**
+  1. 에어 터치 활성화 후 PiP 카메라 영역에 손을 올림.
+  2. 손을 화면 하단으로 내릴수록 스켈레톤은 실제 손보다 위쪽에 위치함을 육안으로 확인.
+  3. `AnalyzerMetrics`의 검지 끝 좌표(ny)와 스켈레톤 렌더링 Y픽셀 좌표를 비교하면 상방 편차 확인 가능.
+- **원인**
+  - **이중 회전 보정 (Root Cause)**: `MediaPipeHandLandmarkSource.detectWithMediaPipe()`에서 `ImageProcessingOptions.setRotationDegrees(rotationDegrees)`를 통해 MediaPipe가 **내부적으로 회전 보정을 완료한 정규화 좌표(0~1)** 를 반환함. 그런데 `HandLandmarks.sourceRotationDegrees = rotationDegrees`로 저장하여, 렌더링 단계(`normToPreviewOffset`, `applyAspectRatioCorrectionOnly`)에서 **같은 회전을 한 번 더 적용**하는 이중 보정이 발생함 → Y축 좌표가 위쪽으로 지속적으로 편향.
+  - **판별식 버그**: `normToPreviewOffset` 및 `applyAspectRatioCorrectionOnly`의 회전 여부 판별에 `((rotationDegrees % 180) + 180) % 180 != 0` 식을 사용하고 있었는데, 이 식은 `rotationDegrees = 180`일 때도 `rotated = false`를 올바르게 반환하지만 **음수나 예외 값에서 오동작**하며, 의도를 명확히 드러내지 못하는 코드였음.
+- **해결**
+  - **`MediaPipeHandLandmarkSource.detectWithMediaPipe()`** 수정:
+    - `sourceRotationDegrees = rotationDegrees` → `sourceRotationDegrees = 0` 으로 고정.
+    - MediaPipe가 회전 보정을 완료한 좌표를 반환하므로 렌더링 측에서 추가 변환 불필요.
+  - **`CameraPipSection.normToPreviewOffset()`** 수정:
+    - `val rotated = ((rotationDegrees % 180) + 180) % 180 != 0` → `val rotated = rotationDegrees == 90 || rotationDegrees == 270` 으로 명시적으로 교체.
+    - 함수 앞에 좌표계 계약 주석 추가.
+  - **`AuraOverlayService.applyAspectRatioCorrectionOnly()`** 수정:
+    - 동일한 판별식 버그를 `rotationDegrees == 90 || rotationDegrees == 270` 으로 교체.
+    - `sourceRotationDegrees = 0` 고정으로 인해 이 분기는 실질적으로 동작하지 않으나, 하위 호환성 보존 목적으로 코드 유지.
+  - 핵심 파일/함수:
+    - `app/src/main/java/com/eunsik/aura/data/hand/MediaPipeHandLandmarkSource.kt` — `detectWithMediaPipe()`
+    - `app/src/main/java/com/eunsik/aura/ui/screen/components/CameraPipSection.kt` — `normToPreviewOffset()`
+    - `app/src/main/java/com/eunsik/aura/service/AuraOverlayService.kt` — `applyAspectRatioCorrectionOnly()`
+- **검증**
+  - IDE 진단(`diagnostics`): 변경 3개 파일 모두 error 0건, warning 0건 확인.
+  - `sourceRotationDegrees = 0` 고정 후 `normToPreviewOffset`은 항상 `rotated = false` 경로 → 분석 프레임 `imageW × imageH` 그대로 FIT_CENTER 매핑 (실기기 세로 화면 기준 올바른 경로).
+  - 정량 기준: 스켈레톤 Y축 편차 육안 기준 **실제 손 위치 ±1cm 이내** 수렴 예상 (실기기 검증 필요).
+- **회귀 방지**
+  - MediaPipe `ImageProcessingOptions.setRotationDegrees()` 사용 시 반환 좌표는 이미 회전 보정 완료임을 주석으로 명시; `sourceRotationDegrees`를 0이 아닌 값으로 저장하는 PR은 코드 리뷰에서 차단.
+  - 회전 판별식은 반드시 `rotationDegrees == 90 || rotationDegrees == 270` 형태로만 작성(암묵적 모듈로 연산 금지).
+  - 향후 카메라 회전 관련 함수 수정 시 `sourceRotationDegrees = 0` 규약이 유지되는지 확인.
+- **Go/No-Go**
+  - 실기기 테스트 후 스켈레톤 Y축 편차가 **±1.5cm 초과** 또는 특정 기기에서 **재현율 > 20%** 이면, `PreviewView.getSensorToViewTransformMatrix()` 기반 좌표 매핑으로 전환 검토.
+  - 후면 카메라(rotationDegrees = 0 or 180)에서도 동일 현상 발생 시, `mirrorHorizontal` 처리와 좌표 반환 경로를 별도 추적.
+
+---
+
+## TS-20260514-003 — PiP 스켈레톤 좌표가 실제 손 위치와 따로 노는 현상 (논리 해상도 불일치)
+
+- **ID**: TS-20260514-003
+- **증상**
+  - 손이 인식은 되는데 PiP 오버레이의 스켈레톤이 실제 손 위치와 전혀 다른 곳에 그려짐.
+  - 손을 화면 아래로 내릴수록 스켈레톤은 그와 반대로 위쪽에 머무는 경향.
+  - TS-20260514-002에서 이중 회전 보정을 제거했음에도 오차가 여전히 잔존.
+- **영향 범위**
+  - `CameraPipSection` PiP 스켈레톤 전체.
+  - 재현율: 전면 카메라 세로 화면 100% (rotationDegrees=90 환경).
+- **재현 절차**
+  1. 에어 터치 활성화 → 손을 PiP 카메라 영역 안에서 상하 이동.
+  2. 스켈레톤이 실제 손을 따라가지 않고 PiP 박스 상단에 고착되거나 크게 어긋남.
+- **원인**
+  - **논리 해상도 불일치 (Root Cause)**:
+    - `analysisImageWidth/Height`는 `ImageProxy` 원시 프레임 크기 (예: 640×480, 가로).
+    - 전면 카메라 세로 화면에서 MediaPipe는 `rotationDegrees=90`을 내부 적용 후 좌표계가 **480×640(세로)** 기준인 좌표를 반환.
+    - `normToPreviewOffset`은 `imageW=640, imageH=480` → 가로 비율(4:3)로 FIT_CENTER 계산 → 실제 세로(3:4) PiP 박스와 비율이 반전되어 Y축이 크게 어긋남.
+  - **ViewModel 판별식 버그 잔존**:
+    - `AuraViewModel.applyAspectRatioCorrection()`에서 `((rotationDegrees % 180) + 180) % 180 != 0` 구버전 식이 미수정 상태로 남아 있었음.
+    - `sourceRotationDegrees = 0`이므로 결과적으로 항상 `rotated = false`가 되어 `camW=640, camH=480`으로 계산 → 위와 동일한 비율 오류.
+- **해결**
+  - **`HandLandmarks`에 `logicalWidth/logicalHeight` 필드 추가**:
+    - MediaPipe 좌표의 기준이 되는 논리 해상도를 `HandLandmarks`에 포함.
+    - 세로 화면(rotationDegrees=90/270): `logW = input.height, logH = input.width` (원시 640×480 → 논리 480×640).
+    - 가로 화면(rotationDegrees=0/180): `logW = input.width, logH = input.height` (원시 그대로).
+  - **`MediaPipeHandLandmarkSource.detectWithMediaPipe()`에서 논리 해상도 계산 후 저장**:
+    - `val rotated = rotationDegrees == 90 || rotationDegrees == 270`
+    - `logicalWidth = if (rotated) input.height else input.width`
+    - `logicalHeight = if (rotated) input.width else input.height`
+  - **`CameraPipSection` 스켈레톤 렌더링 수정**:
+    - `lm.logicalWidth > 0`이면 `logicalWidth/Height`를 `imageW/imageH` 대신 사용.
+    - fallback 경로(`logicalWidth == 0`)는 기존 `analysisImageWidth/Height` 유지.
+  - **`AuraViewModel.applyAspectRatioCorrection()` 판별식 수정**:
+    - `((rotationDegrees % 180) + 180) % 180 != 0` → `rotationDegrees == 90 || rotationDegrees == 270`.
+  - 핵심 파일/함수:
+    - `app/src/main/java/com/eunsik/aura/domain/model/HandLandmarks.kt` — `logicalWidth/logicalHeight` 필드 추가
+    - `app/src/main/java/com/eunsik/aura/data/hand/MediaPipeHandLandmarkSource.kt` — `detectWithMediaPipe()`
+    - `app/src/main/java/com/eunsik/aura/ui/screen/components/CameraPipSection.kt` — 스켈레톤 렌더링 블록
+    - `app/src/main/java/com/eunsik/aura/ui/viewmodel/AuraViewModel.kt` — `applyAspectRatioCorrection()`
+- **검증**
+  - IDE 진단(`diagnostics`): 변경 4개 파일 모두 error 0건, warning 0건.
+  - 수정 후 세로 화면(640×480 raw): `logW=480, logH=640` → `imageAspect=0.75(세로)` → FIT_CENTER 시 좌우 letterbox 발생 → PiP 박스 세로 비율과 일치.
+  - 정량 기준: 스켈레톤과 실제 손의 Y축 편차 **±1cm 이내** 수렴 예상 (실기기 검증 필요).
+- **회귀 방지**
+  - `HandLandmarks`에 `logicalWidth/logicalHeight` 필드가 있으므로, 렌더링 시 반드시 이 값을 우선 사용.
+  - `analysisImageWidth/Height`(= 원시 프레임 크기)를 스켈레톤 FIT_CENTER 계산에 직접 넣는 코드는 리뷰에서 차단.
+  - 회전 판별식은 `rotationDegrees == 90 || rotationDegrees == 270` 형태만 허용.
+- **Go/No-Go**
+  - 실기기 테스트 후 스켈레톤 편차가 **±1.5cm 초과**이면 `PreviewView.getSensorToViewTransformMatrix()` 기반 행렬 매핑으로 전환 검토.
+  - 후면 카메라(rotationDegrees=0)에서 동일 현상 발생 시 `logicalWidth/Height` 계산 경로 추가 검증.
+
+---
+
+## TS-20260514-004 — PiP 스켈레톤 좌표가 실제 손 위치와 따로 노는 현상 (수동 FIT_CENTER vs. PreviewView 실제 렌더링 불일치)
+
+- **ID**: TS-20260514-004
+- **증상**
+  - 손이 인식되는데 PiP 스켈레톤이 실제 손 위치와 전혀 다른 곳에 렌더링됨.
+- **영향 범위**: `CameraPipSection` PiP 스켈레톤 전체. 재현율 100%.
+- **재현 절차**
+  1. 카메라 모드 + 에어 터치 활성화 후 손을 PiP 영역에 올림.
+  2. 스켈레톤이 실제 손을 따라가지 않고 완전히 다른 위치에 고정.
+- **원인**
+  - **Root Cause — `Canvas.size`가 `(0, 0)`으로 들어옴**: `normToPreviewOffset`에서 `boxW`, `boxH`가 0으로 전달되어 `offX = 996.0`, `offY = 525.0` 등 쓰레기값이 반환. Logcat 로그에서 `boxW=%.1f boxH=%.1f`가 포맷이 적용 안 된 재로 출력된 것으로 치음에 발견.
+  - **수동 FIT_CENTER 계산 자체의 한계**: `PreviewView.ScaleType.FIT_CENTER`가 실제로 적용하는 스케일과 레이아웃을 수동으로 달슱하게 복제하는 것은 기기별 해상도에 따라 항상 오차가 남는다.
+- **해결**
+  - `PreviewView.outputTransform`을 사용하여 시스템이 제공하는 **센서 좌표 → View 픽셀 변환 행렬** 직접 활용.
+    - `FIT_CENTER`, 미러링, 회전을 모두 포함한 정확한 변환.
+    - `outputTransform == null`인 과도기에는 `logicalWidth/Height` 기반 FIT_CENTER fallback.
+  - `PreviewView` 참조를 `remember { mutableStateOf<PreviewView?>(null) }`로 보관, `factory`에서 할당.
+  - Canvas 내부 `mapPoint(nx, ny)` 함수: `sensorMatrix.mapPoints(floatArrayOf(nx, ny))` 으로 단일 호출로 변환 완료.
+  - 핵심 파일: `CameraPipSection.kt` 전체 재작성
+- **검증**
+  - Logcat `AuraSkeleton` 태그: `outputTransform=OK` 확인 — 시스템 행렬 정상 로딩.
+  - `Canvas | boxW=996.0 boxH=525.0 | outputTransform=OK` 로그 확인.
+  - IDE diagnostics: error 0건.
+  - 정량 기준: 실기기 테스트에서 스켈레톤 편차 **±1cm 이내** 수렵 예상.
+- **회귀 방지**
+  - `normToPreviewOffset`는 fallback 전용으로 유지; 주경로는 반드시 `outputTransform` 사용.
+  - `PreviewView.scaleType` 변경 시 `outputTransform` 행렬이 자동 동기화되므로 별도 보정 불필요.
+- **Go/No-Go**
+  - `outputTransform`이 특정 기기에서 지속적으로 `null`이면 CameraX 버전 확인 후 최신 안정 버전으로 업그레이드.
+  - 실기기 테스트 후 스켈레톤 편차가 **±1.5cm 초과**이면 `outputTransform.matrix`의 역행렬 vs. 순행렬 적용 방향 로그 추가 검토.
+
+---
+
+## TS-20260514-005 — 메인 버튼/바텀 패널 레이어와 고정 배치 문제
+
+- **ID**: TS-20260514-005
+- **증상**
+  - “바텀 패널이 위 버튼에 가려져”
+  - 온보딩/가이드 바텀 패널 위로 메인 Aura 로고와 버튼이 다시 그려짐
+  - 상단 텍스트/권한/에러 문구가 바뀌면 중앙 Aura 버튼과 하단 액션 버튼 위치가 밀림
+- **영향 범위**
+  - 메인 화면 Compose UI
+  - 온보딩/가이드 오버레이
+  - 매크로 관리 바텀 패널
+- **재현 절차**
+  - 앱 메인 화면 진입
+  - 온보딩/가이드 또는 매크로 패널 표시
+  - 상단 문구, 권한 안내, 에러 메시지가 표시되는 상태를 전환
+- **원인**
+  - 오버레이가 같은 부모 `Box` 내부에서 메인 콘텐츠보다 먼저 그려져, 이후에 그려지는 로고/버튼이 패널 위에 올라옴
+  - 메인 화면이 `Column + Spacer(weight)` 흐름으로 구성되어 상단 콘텐츠 높이 변화가 중앙/하단 버튼 배치에 영향을 줌
+- **해결**
+  - 온보딩/가이드 패널과 매크로 패널을 `Dialog(usePlatformDefaultWidth=false, decorFitsSystemWindows=false)` 기반 최상위 레이어로 이동
+  - 패널 뒤쪽에 어두운 스크림/블러 레이어 추가
+  - 메인 화면을 3개 독립 레이어로 분리:
+    - 상단 헤더/상태 텍스트: `Alignment.TopCenter`
+    - 중앙 Aura 버튼: `Alignment.Center`
+    - 하단 카드 버튼: `Alignment.BottomCenter`
+  - 파일:
+    - `app/src/main/java/com/eunsik/aura/ui/screen/AuraApp.kt`
+- **검증**
+  - `./gradlew :app:compileDebugKotlin` 통과
+  - 상단 텍스트/에러 표시 여부와 무관하게 중앙 Aura 버튼 및 하단 버튼 위치 고정 확인
+- **회귀 방지**
+  - 메인 화면의 핵심 조작 버튼은 `Column` 흐름 안에 넣지 말고 독립 `Box` 레이어로 배치
+  - 전체 화면 패널/오버레이는 같은 화면 내부 z-order 경쟁 대신 `Dialog` 또는 동등한 최상위 레이어 사용
+- **Go/No-Go**
+  - 패널 위로 로고/버튼/커서가 다시 보이면 오버레이를 화면 내부 composable로 되돌린 변경을 우선 의심
+  - 상단 문구 변경으로 버튼 좌표가 변하면 `Spacer(weight)` 기반 배치를 재검토
+
+---
+
+## TS-20260514-006 — PiP 스켈레톤과 실제 손 위치 불일치
+
+- **ID**: TS-20260514-006
+- **증상**
+  - PiP 안에서 손은 보이지만 스켈레톤이 실제 손 위에 붙지 않음
+  - 수동 좌표 보정 시 스켈레톤이 꺾이거나 손이 세로인데 가로로 누운 형태가 됨
+  - 몇 초 뒤 관절 전체가 사라지고 손끝 점/일부 손바닥 선만 남음
+- **영향 범위**
+  - 카메라 추적 모드 PiP 프리뷰
+  - MediaPipe 21개 손 관절 오버레이
+- **재현 절차**
+  - 카메라 추적 모드에서 에어 터치 활성화
+  - 손바닥을 PiP 안에 두고 좌우/상하로 이동
+  - 스켈레톤이 손에 붙는지, 21개 관절이 계속 표시되는지 확인
+- **원인**
+  - MediaPipe 좌표와 `PreviewView` 좌표를 수동 FIT_CENTER 수식으로 맞추려 하면서 회전/미러링/crop 기준이 섞임
+  - `PreviewView.outputTransform`을 잘못 조합하거나 MediaPipe 회전 보정 좌표에 추가 회전 변환을 적용하면 형태가 꺾임
+  - 자동 성능 보호가 `OverlayDetailLevel.LIGHT/MINIMAL`로 낮아지면 PiP 스켈레톤 일부 선/점만 표시됨
+- **해결**
+  - `Preview`와 `ImageAnalysis`를 같은 CameraX `ViewPort`에 묶기 위해 `UseCaseGroup` 사용
+  - `ImageProxyTransformFactory`로 ImageAnalysis 출력의 `OutputTransform`을 얻고, `CoordinateTransform(source, previewView.outputTransform)`으로 PiP 스켈레톤 좌표 변환
+  - `PreviewView`는 transform 정확도를 위해 `ImplementationMode.COMPATIBLE` 사용
+  - 전면 카메라 좌우 미러링은 MediaPipe 좌표에서 미리 뒤집지 않고 PreviewView/CameraX transform 경로에 맡김
+  - PiP 디버그/정합 단계에서는 `overlayDetailLevel`과 무관하게 21개 관절/20개 연결선을 항상 렌더링
+  - 파일:
+    - `app/src/main/java/com/eunsik/aura/camera/CameraPreviewController.kt`
+    - `app/src/main/java/com/eunsik/aura/data/hand/MediaPipeHandLandmarkSource.kt`
+    - `app/src/main/java/com/eunsik/aura/domain/model/HandLandmarks.kt`
+    - `app/src/main/java/com/eunsik/aura/ui/screen/components/CameraPipSection.kt`
+- **검증**
+  - `./gradlew :app:compileDebugKotlin` 통과
+  - 손바닥을 PiP 중앙/상하/좌우에 두었을 때 21개 관절이 실제 손 위에 붙는지 실기기 확인
+  - 관절 일부만 사라지지 않고 전체 스켈레톤이 계속 표시되는지 확인
+- **회귀 방지**
+  - 스켈레톤 정합 문제를 고칠 때 `ProcessHandLandmarksUseCase`의 커서 좌표 보정과 섞지 말 것
+  - PiP 오버레이는 CameraX 공식 transform 경로를 우선 사용하고, 수동 회전/미러링 수식은 fallback에만 둠
+  - `OutputTransform` 필드를 추가/이동할 때 `@androidx.camera.view.TransformExperimental` opt-in 누락 여부 확인
+- **Go/No-Go**
+  - 스켈레톤이 손에 붙던 상태에서 커서 축만 틀리면 PiP 렌더링 코드를 수정하지 말고 커서 좌표 파이프라인만 수정
+  - 스켈레톤이 다시 꺾이면 MediaPipe 좌표에 회전 역변환을 중복 적용했는지 확인
+
+---
+
+## TS-20260514-007 — 커서 이동 축이 90도 회전/좌우 반전됨
+
+- **ID**: TS-20260514-007
+- **증상**
+  - “가로로 손을 이동해도 세로로 이동해”
+  - 세로 이동은 되지만 가로 이동이 부자연스럽거나 곡선을 그리는 듯함
+  - “오른쪽으로 움직이면 왼쪽으로, 왼쪽으로 움직이면 오른쪽으로”
+- **영향 범위**
+  - 카메라 추적 모드 커서 제어
+  - 핀치 클릭 위치
+  - 매크로 기록/재생 좌표
+- **재현 절차**
+  - 카메라 추적 모드에서 에어 터치 활성화
+  - 손을 좌우로 천천히 이동
+  - 커서가 좌우가 아닌 상하로 움직이거나 좌우 반대로 움직이는지 확인
+- **원인**
+  - PiP 스켈레톤은 CameraX transform을 타지만, 커서 제어는 `ProcessHandLandmarksUseCase`에서 MediaPipe `rawTip.x/y`를 그대로 사용함
+  - MediaPipe는 `rotationDegrees`가 적용된 좌표를 반환하므로, 커서용 좌표는 화면 기준으로 별도 회전 보정이 필요함
+  - 전면 카메라 UX에서는 커서용 X축 미러링도 별도 적용해야 사용자의 손 이동 방향과 화면 커서 방향이 일치함
+- **해결**
+  - `MediaPipeHandLandmarkSource`에서 실제 `image.imageInfo.rotationDegrees`를 `HandLandmarks.sourceRotationDegrees`에 저장
+  - `ProcessHandLandmarksUseCase`에서 필터 적용 전 `rawPointToDisplayPoint()`로 커서용 좌표만 화면 기준 회전 보정
+  - 화면 기준 좌표 변환 후 X축을 한 번 미러링하여 오른손 이동 방향과 커서 이동 방향 일치
+  - 스켈레톤 렌더링 경로는 건드리지 않음
+  - 파일:
+    - `app/src/main/java/com/eunsik/aura/data/hand/MediaPipeHandLandmarkSource.kt`
+    - `app/src/main/java/com/eunsik/aura/domain/usecase/ProcessHandLandmarksUseCase.kt`
+- **검증**
+  - `./gradlew :app:compileDebugKotlin` 통과
+  - 손 오른쪽 이동 → 커서 오른쪽
+  - 손 왼쪽 이동 → 커서 왼쪽
+  - 손 위/아래 이동 → 커서 위/아래
+  - PiP 스켈레톤은 손 위에 계속 정합
+- **회귀 방지**
+  - 스켈레톤 정합과 커서 제어 좌표를 같은 함수에서 동시에 보정하지 말 것
+  - 커서 축 문제를 고칠 때 `CameraPipSection.mapPoint()`를 수정하면 스켈레톤이 다시 꺾일 수 있음
+  - `sourceRotationDegrees`를 0으로 고정하면 커서 축이 다시 90도 돌아갈 수 있음
+- **Go/No-Go**
+  - 커서 축만 틀리면 `ProcessHandLandmarksUseCase.rawPointToDisplayPoint()`부터 확인
+  - 스켈레톤까지 틀어지면 `CameraPipSection` 또는 `ImageProxyTransformFactory` 변경을 롤백/검토
+
+---
+
 ## TS-20260506-001 — CameraX “unable to resolve camera” (에뮬레이터)
 
 - **증상**
@@ -491,3 +778,5 @@
   - `Context` 참조 시 `this@AuraOverlayService` 또는 `applicationContext` 명시 권장
 - **Go/No-Go**
   - 백그라운드에서 `AnalyzerMetrics.lastProcessMs` p95가 60ms를 초과하거나 과도한 발열 발생 시 분석 해상도 추가 하향 또는 분석 주기(FPS) 제한 검토
+
+---

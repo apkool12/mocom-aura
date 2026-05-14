@@ -58,7 +58,8 @@ class ProcessHandLandmarksUseCase(
             rawTip = result.smoothedIndexTip
         }
 
-        val filtered = cursorFilter.apply(FingerPoint(rawTip.x, rawTip.y))
+        val cursorTip = rawPointToDisplayPoint(rawTip, landmarks.sourceRotationDegrees)
+        val filtered = cursorFilter.apply(cursorTip)
         val state = stateMachine.transition(
             handDetected = landmarks.isHandDetected,
             isPinching = isPinching,
@@ -72,6 +73,28 @@ class ProcessHandLandmarksUseCase(
             cursorY = filtered.y,
             scrollDirection = scrollDirection,
             scrollDistance = scrollDistance
+        )
+    }
+
+    private fun rawPointToDisplayPoint(point: FingerPoint, rotationDegrees: Int): FingerPoint {
+        val displayPoint = when ((rotationDegrees % 360 + 360) % 360) {
+            90 -> FingerPoint(
+                x = 1f - point.y,
+                y = point.x
+            )
+            270 -> FingerPoint(
+                x = point.y,
+                y = 1f - point.x
+            )
+            180 -> FingerPoint(
+                x = 1f - point.x,
+                y = 1f - point.y
+            )
+            else -> point
+        }
+        return FingerPoint(
+            x = 1f - displayPoint.x,
+            y = displayPoint.y
         )
     }
 }

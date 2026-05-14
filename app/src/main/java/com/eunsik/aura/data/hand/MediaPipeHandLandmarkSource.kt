@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import androidx.camera.core.ImageProxy
+import androidx.camera.view.TransformExperimental
+import androidx.camera.view.transform.ImageProxyTransformFactory
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -32,8 +34,8 @@ import kotlin.math.abs
 class MediaPipeHandLandmarkSource(
     context: Context,
     private val visionInputModeProvider: () -> VisionInputMode = { VisionInputMode.BALANCED },
-    /** 전면 카메라 미리보기와 동일한 좌우 반전 UX */
-    private val mirrorHorizontal: Boolean = true,
+    /** PreviewView/CoordinateTransform 쪽에서 전면 카메라 미러링을 처리하므로 원본 좌표를 유지한다. */
+    private val mirrorHorizontal: Boolean = false,
     /** QUALITY 모드 기준 모델 입력 최대 변 길이(px). 모드별로 더 낮춰 지연을 줄인다. */
     private val maxInputDim: Int = 512
 ) : HandLandmarkSource, AutoCloseable {
@@ -88,20 +90,28 @@ class MediaPipeHandLandmarkSource(
         }
     }
 
+    @TransformExperimental
     private fun detectWithMediaPipe(image: ImageProxy): HandLandmarks? {
         val landmarker = handLandmarker ?: return null
-        val full: Bitmap = try {
+        val raw: Bitmap = try {
             image.toBitmap()
         } catch (t: Throwable) {
             return null
         }
-        val input = downscaleIfNeeded(full, effectiveMaxInputDim())
-        if (input !== full) {
-            full.recycle()
+        val cropped = cropToAnalysisViewport(raw, image.cropRect, image.width, image.height)
+        if (cropped !== raw) {
+            raw.recycle()
+        }
+        val input = downscaleIfNeeded(cropped, effectiveMaxInputDim())
+        if (input !== cropped) {
+            cropped.recycle()
         }
         val rotationDegrees = image.imageInfo.rotationDegrees
         val result: HandLandmarkerResult = try {
             val mpImage = BitmapImageBuilder(input).build()
+            // rotationDegrees를 MediaPipe에 전달하면 내부적으로 회전 보정된 궁간 기준으로
+            // 정규화 좌표를 반환한다.
+            // 즉, rotDeg=270 입력 프레임의 경우 반환 좌표는 세로(portrait) 기준.
             val options = ImageProcessingOptions.builder()
                 .setRotationDegrees(rotationDegrees)
                 .build()
@@ -118,12 +128,38 @@ class MediaPipeHandLandmarkSource(
                 val x = if (mirrorHorizontal) 1f - point.x() else point.x()
                 FingerPoint(x.coerceIn(0f, 1f), point.y().coerceIn(0f, 1f))
             }
+        // logicalWidth/Height: MediaPipe 좌표의 기준이 되는 논리 해상도.
+        // 세로 화면(rotationDegrees=90/270)에서는 원시 프레임의 w/h가 교환되어
+        // 좌표계가 (height × width) 기준이 된다. normToPreviewOffset의 FIT_CENTER
+        // 계산이 PiP 미리보기와 일치하려면 이 논리 해상도를 imageW/imageH 대신 사용해야 한다.
+        val rotated = rotationDegrees == 90 || rotationDegrees == 270
+        val cropW = image.cropRect.width()
+        val cropH = image.cropRect.height()
+        val logW = if (rotated) cropH else cropW
+        val logH = if (rotated) cropW else cropH
+        val sourceTransform = ImageProxyTransformFactory().apply {
+            setUsingCropRect(true)
+            setUsingRotationDegrees(false)
+        }.getOutputTransform(image)
+        val indexTip = points[8]
+        android.util.Log.d("AuraSkeleton",
+            "detectWithMediaPipe | rawFrame=${image.width}x${image.height} | " +
+            "inputBitmap=${input.width}x${input.height} | rotDeg=$rotationDegrees | " +
+            "logW=$logW logH=$logH | " +
+            "indexTip=(%.3f, %.3f) (raw mp x=%.3f y=%.3f mirror=$mirrorHorizontal)"
+                .format(indexTip.x, indexTip.y,
+                    if (mirrorHorizontal) 1f - indexTip.x else indexTip.x,
+                    indexTip.y)
+        )
         return HandLandmarks(
             indexFingerTip = points[8],
             thumbTip = points[4],
             points = points,
             sourceRotationDegrees = rotationDegrees,
-            isHandDetected = true
+            isHandDetected = true,
+            logicalWidth = logW,
+            logicalHeight = logH,
+            sourceOutputTransform = sourceTransform
         )
     }
 
@@ -133,6 +169,25 @@ class MediaPipeHandLandmarkSource(
             VisionInputMode.BALANCED -> 384
             VisionInputMode.QUALITY -> maxInputDim
         }
+
+    private fun cropToAnalysisViewport(
+        src: Bitmap,
+        cropRect: Rect,
+        imageWidth: Int,
+        imageHeight: Int
+    ): Bitmap {
+        if (src.width != imageWidth || src.height != imageHeight) {
+            return src
+        }
+        val left = cropRect.left.coerceIn(0, src.width - 1)
+        val top = cropRect.top.coerceIn(0, src.height - 1)
+        val right = cropRect.right.coerceIn(left + 1, src.width)
+        val bottom = cropRect.bottom.coerceIn(top + 1, src.height)
+        if (left == 0 && top == 0 && right == src.width && bottom == src.height) {
+            return src
+        }
+        return Bitmap.createBitmap(src, left, top, right - left, bottom - top)
+    }
 
     private fun downscaleIfNeeded(src: Bitmap, maxDim: Int): Bitmap {
         val w = src.width

@@ -51,11 +51,11 @@ class AuraOverlayService : Service(), LifecycleOwner {
     private lateinit var cursorView: AuraCursorOverlayView
     private lateinit var settingsRepository: DataStoreSettingsRepository
     private lateinit var touchInjector: AccessibilityTouchInjector
-    
+
     private var cameraController = CameraPreviewController()
     private var handSource: MediaPipeHandLandmarkSource? = null
     private var processUseCase: ProcessHandLandmarksUseCase? = null
-    
+
     private var currentSettings = AuraSettingsState()
 
     override fun onCreate() {
@@ -64,7 +64,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        
+
         NotificationHelper.createChannel(this)
         startForeground(NotificationHelper.NOTIFICATION_ID, NotificationHelper.buildForegroundNotification(this))
 
@@ -77,7 +77,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
         windowManager.addView(cursorView, params)
 
         observeSettings()
-        
+
         android.widget.Toast.makeText(this, "Aura 외부 앱 모드 시작됨", android.widget.Toast.LENGTH_SHORT).show()
     }
 
@@ -115,11 +115,11 @@ class AuraOverlayService : Service(), LifecycleOwner {
                     invertY = settings.invertY
                 )
 
-                if (processUseCase == null || 
-                    oldPreset != currentSettings.cursorTuningPreset || 
-                    oldSmoothing != currentSettings.cursorSmoothingAlpha || 
+                if (processUseCase == null ||
+                    oldPreset != currentSettings.cursorTuningPreset ||
+                    oldSmoothing != currentSettings.cursorSmoothingAlpha ||
                     oldClickHold != currentSettings.clickHoldMs) {
-                    
+
                     processUseCase = createUseCase(
                         currentSettings.clickHoldMs,
                         currentSettings.cursorSmoothingAlpha,
@@ -136,7 +136,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
 
     private fun restartCamera() {
         cameraController.unbind(this)
-        
+
         val visionMode = currentSettings.visionInputMode
         handSource = MediaPipeHandLandmarkSource(
             context = applicationContext,
@@ -148,7 +148,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
             config = AnalysisConfig(),
             loadScaleProvider = { 1f }, // 외부 앱 모드에서는 기본적으로 최대 성능
             onMetrics = { /* 텔레메트리 필요 시 추가 */ },
-            onAnalysisFrameSize = { w, h -> 
+            onAnalysisFrameSize = { w, h ->
                 currentSettings = currentSettings.copy(analysisImageWidth = w, analysisImageHeight = h)
             },
             onLandmarks = { landmarks ->
@@ -165,7 +165,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
         val providerFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             val provider = providerFuture.get()
-            
+
             val analysisResolution = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     androidx.camera.core.resolutionselector.ResolutionStrategy(
@@ -187,7 +187,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
 
             provider.unbindAll()
             val selector = androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
-            
+
             try {
                 provider.bindToLifecycle(this, selector, analysis)
             } catch (e: Exception) {
@@ -203,25 +203,31 @@ class AuraOverlayService : Service(), LifecycleOwner {
         val arCorrected = applyAspectRatioCorrection(
             decision.cursorX, decision.cursorY, landmarks.sourceRotationDegrees
         )
-        
+
         val scaledX = 0.5f + (arCorrected.x - 0.5f) * currentSettings.calibrationScaleX
         val scaledY = 0.5f + (arCorrected.y - 0.5f) * currentSettings.calibrationScaleY
         val calibratedX = (scaledX + currentSettings.calibrationOffsetX).coerceIn(0f, 1f)
         val calibratedY = (scaledY + currentSettings.calibrationOffsetY).coerceIn(0f, 1f)
 
-        // 커서 뷰 업데이트
+        // 모든 랜드마크 포인트에 대해 화면 비율 및 반전 보정 적용
+        val correctedPoints = landmarks.points.map { p ->
+            applyAspectRatioCorrection(p.x, p.y, landmarks.sourceRotationDegrees)
+        }
+        val correctedLandmarks = landmarks.copy(points = correctedPoints)
+
+        // 커서 뷰 업데이트 (보정된 랜드마크 전달)
         cursorView.updateCursor(
             x = calibratedX,
             y = calibratedY,
             visible = landmarks.isHandDetected,
             clickFlash = decision.isClickTriggered,
-            landmarks = landmarks
+            landmarks = correctedLandmarks
         )
 
         if (decision.isClickTriggered) {
             touchInjector.tapNormalized(calibratedX, calibratedY)
         }
-        
+
         if (decision.scrollDirection != ScrollDirection.NONE) {
             val swipeLength = (decision.scrollDistance * 3.0f).coerceIn(0.05f, 0.4f)
             val endY = when (decision.scrollDirection) {
@@ -236,32 +242,51 @@ class AuraOverlayService : Service(), LifecycleOwner {
     private fun applyAspectRatioCorrection(nx: Float, ny: Float, rotationDegrees: Int): FingerPoint {
         val sourceX = if (currentSettings.invertX) 1f - nx else nx
         val sourceY = if (currentSettings.invertY) 1f - ny else ny
+        return applyAspectRatioCorrectionOnly(sourceX, sourceY, rotationDegrees)
+    }
+
+    private fun applyAspectRatioCorrectionOnly(nx: Float, ny: Float, rotationDegrees: Int): FingerPoint {
         val imgW = currentSettings.analysisImageWidth
         val imgH = currentSettings.analysisImageHeight
-        if (imgW <= 0 || imgH <= 0) return FingerPoint(sourceX, sourceY)
+        if (imgW <= 0 || imgH <= 0) return FingerPoint(nx, ny)
 
-        val rotated = ((rotationDegrees % 180) + 180) % 180 != 0
+        // MediaPipe 경로에서는 sourceRotationDegrees = 0으로 고정되므로 rotated = false가 된다.
+        // 하위 호환성을 위해 90/270도만 명시적으로 처리한다.
+        val rotated = rotationDegrees == 90 || rotationDegrees == 270
         val camW = if (rotated) imgH else imgW
         val camH = if (rotated) imgW else imgH
         val camAspect = camW.toFloat() / camH.toFloat()
 
-        // 시스템 오버레이는 전체 화면 기준
-        val metrics = resources.displayMetrics
-        val screenW = metrics.widthPixels
-        val screenH = metrics.heightPixels
+        // 시스템 오버레이는 전체 화면 기준 (네비게이션 바 등 포함한 실제 크기)
+        val wm = getSystemService(WindowManager::class.java)
+        val screenW: Int
+        val screenH: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            screenW = bounds.width()
+            screenH = bounds.height()
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            screenW = metrics.widthPixels
+            screenH = metrics.heightPixels
+        }
         val screenAspect = screenW.toFloat() / screenH.toFloat()
 
         val ratioX: Float
         val ratioY: Float
         if (camAspect > screenAspect) {
-            ratioX = screenAspect / camAspect
-            ratioY = 1f
-        } else {
+            // 카메라가 화면보다 가로로 김 -> 가로를 맞추고 세로에 여백(Letterbox)
             ratioX = 1f
-            ratioY = camAspect / screenAspect
+            ratioY = screenAspect / camAspect
+        } else {
+            // 카메라가 화면보다 세로로 김 -> 세로를 맞추고 가로에 여백
+            ratioX = camAspect / screenAspect
+            ratioY = 1f
         }
-        val correctedX = (0.5f + (sourceX - 0.5f) * ratioX).coerceIn(0f, 1f)
-        val correctedY = (0.5f + (sourceY - 0.5f) * ratioY).coerceIn(0f, 1f)
+        val correctedX = (0.5f + (nx - 0.5f) * ratioX).coerceIn(0f, 1f)
+        val correctedY = (0.5f + (ny - 0.5f) * ratioY).coerceIn(0f, 1f)
         return FingerPoint(correctedX, correctedY)
     }
 

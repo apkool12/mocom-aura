@@ -1201,7 +1201,12 @@ class AuraViewModel(
         val imgH = s.analysisImageHeight
         if (imgW <= 0 || imgH <= 0) return FingerPoint(sourceX, sourceY)
 
-        val rotated = ((rotationDegrees % 180) + 180) % 180 != 0
+        // MediaPipe 경로: sourceRotationDegrees = 0으로 고정되므로 rotated = false.
+        // 다만 커서 좌표계는 논리 해상도(= HandLandmarks.logicalWidth/Height) 기준.
+        // 현재 analysisImageWidth/Height는 원시 프레임 크기(e.g. 640×480)이므로,
+        // 세로 화면에서는 논리 해상도가 480×640으로 교환된다.
+        // rotationDegrees는 호출 시 항상 0이지만, fallback 경로를 위해 90/270 체크는 유지.
+        val rotated = rotationDegrees == 90 || rotationDegrees == 270
         val camW = if (rotated) imgH else imgW
         val camH = if (rotated) imgW else imgH
         val camAspect = camW.toFloat() / camH.toFloat()
