@@ -34,7 +34,7 @@ class MediaPipeHandLandmarkSource(
     private val visionInputModeProvider: () -> VisionInputMode = { VisionInputMode.BALANCED },
     /** 전면 카메라 미리보기와 동일한 좌우 반전 UX */
     private val mirrorHorizontal: Boolean = true,
-    /** 모델 입력 최대 변 길이(px). 너무 작으면 손 디테일 부족, 너무 크면 비트맵 변환 비용↑ */
+    /** QUALITY 모드 기준 모델 입력 최대 변 길이(px). 모드별로 더 낮춰 지연을 줄인다. */
     private val maxInputDim: Int = 512
 ) : HandLandmarkSource, AutoCloseable {
 
@@ -95,7 +95,7 @@ class MediaPipeHandLandmarkSource(
         } catch (t: Throwable) {
             return null
         }
-        val input = downscaleIfNeeded(full, maxInputDim)
+        val input = downscaleIfNeeded(full, effectiveMaxInputDim())
         if (input !== full) {
             full.recycle()
         }
@@ -126,6 +126,13 @@ class MediaPipeHandLandmarkSource(
             isHandDetected = true
         )
     }
+
+    private fun effectiveMaxInputDim(): Int =
+        when (visionInputModeProvider()) {
+            VisionInputMode.FAST -> 320
+            VisionInputMode.BALANCED -> 384
+            VisionInputMode.QUALITY -> maxInputDim
+        }
 
     private fun downscaleIfNeeded(src: Bitmap, maxDim: Int): Bitmap {
         val w = src.width

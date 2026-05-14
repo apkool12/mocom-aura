@@ -18,6 +18,7 @@ import kotlin.system.measureTimeMillis
 class HandLandmarkAnalyzer(
     private val handSource: HandLandmarkSource,
     private val config: AnalysisConfig = AnalysisConfig(),
+    private val loadScaleProvider: () -> Float = { 1f },
     private val onMetrics: (AnalyzerMetrics) -> Unit = {},
     private val onAnalysisFrameSize: ((Int, Int) -> Unit)? = null,
     private val onLandmarks: (HandLandmarks?) -> Unit
@@ -34,12 +35,15 @@ class HandLandmarkAnalyzer(
     /** 최근 detect 소요 시간 지수평균(ms) — 스케줄 간격 산출에 사용 */
     private var processEmaMs: Float = 14f
 
-    private fun intervalMs(): Long =
-        if (detectedRecently) {
+    private fun intervalMs(): Long {
+        val base = if (detectedRecently) {
             activeIntervalDynamic()
         } else {
             config.idleIntervalMs
         }
+        val scale = loadScaleProvider().coerceIn(1f, 3f)
+        return (base.toFloat() * scale).toLong().coerceAtLeast(base)
+    }
 
     private fun activeIntervalDynamic(): Long {
         if (!config.adaptiveLoadBalance) {
@@ -100,17 +104,17 @@ class HandLandmarkAnalyzer(
 
             frameCount++
             val scheduledInterval = intervalMs()
+            val metrics = AnalyzerMetrics(
+                frameCount = frameCount,
+                droppedFrames = droppedCount,
+                lastProcessMs = elapsed,
+                roi = roi,
+                effectiveIntervalMs = scheduledInterval,
+                processEmaMs = processEmaMs,
+                retriedInFrame = retried
+            )
+            onMetrics(metrics)
             if (frameCount % 45L == 0L) {
-                val metrics = AnalyzerMetrics(
-                    frameCount = frameCount,
-                    droppedFrames = droppedCount,
-                    lastProcessMs = elapsed,
-                    roi = roi,
-                    effectiveIntervalMs = scheduledInterval,
-                    processEmaMs = processEmaMs,
-                    retriedInFrame = retried
-                )
-                onMetrics(metrics)
                 Log.d("AuraAnalyzer", metrics.toString())
             }
 

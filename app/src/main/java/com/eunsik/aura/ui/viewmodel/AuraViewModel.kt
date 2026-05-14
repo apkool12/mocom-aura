@@ -1,6 +1,7 @@
 package com.eunsik.aura.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -29,9 +30,12 @@ import com.eunsik.aura.domain.gesture.IndexTapGestureDetector
 import com.eunsik.aura.domain.macro.AuraMacro
 import com.eunsik.aura.domain.macro.AuraMacroJson
 import com.eunsik.aura.domain.macro.MacroTap
+import com.eunsik.aura.domain.model.CursorTuningPreset
 import com.eunsik.aura.domain.model.FingerPoint
 import com.eunsik.aura.domain.model.HandLandmarks
 import com.eunsik.aura.domain.model.HandRecognitionState
+import com.eunsik.aura.domain.model.OverlayDetailLevel
+import com.eunsik.aura.domain.model.PerformanceState
 import com.eunsik.aura.domain.model.TrackingMode
 import com.eunsik.aura.domain.model.VisionInputMode
 import org.json.JSONArray
@@ -57,7 +61,11 @@ data class AuraUiState(
     val debugStats: String = "idle",
     val errorMessage: String? = null,
     val clickHoldMs: Long = 500L,
-    val cursorSmoothingAlpha: Float = 0.28f,
+    val cursorSmoothingAlpha: Float = 0.42f,
+    val cursorTuningPreset: CursorTuningPreset = CursorTuningPreset.BALANCED,
+    val invertX: Boolean = false,
+    val invertY: Boolean = false,
+    val autoPerformanceProtectEnabled: Boolean = true,
     val calibrationOffsetX: Float = 0f,
     val calibrationOffsetY: Float = 0f,
     val calibrationScaleX: Float = 1f,
@@ -94,7 +102,18 @@ data class AuraUiState(
     val previewHandLandmarks: HandLandmarks? = null,
     val accessibilityTouchEnabled: Boolean = false,
     val analysisImageWidth: Int = 0,
-    val analysisImageHeight: Int = 0
+    val analysisImageHeight: Int = 0,
+    val lastProcessMs: Long = 0L,
+    val processEmaMs: Float = 0f,
+    val effectiveIntervalMs: Long = 0L,
+    val droppedFrames: Long = 0L,
+    val totalFrames: Long = 0L,
+    val liveStreamRecommended: Boolean = false,
+    val performanceState: PerformanceState = PerformanceState.NORMAL,
+    val performancePolicyAction: String = "none",
+    val analyzerLoadScale: Float = 1f,
+    val overlayDetailLevel: OverlayDetailLevel = OverlayDetailLevel.FULL,
+    val isOverlayServiceRunning: Boolean = false
 )
 
 data class SessionPerfSummary(
@@ -141,7 +160,8 @@ class AuraViewModel(
     private val analysisConfig = AnalysisConfig()
     private var processHandLandmarksUseCase = createUseCase(
         clickHoldMs = 500L,
-        smoothingAlpha = 0.28f
+        smoothingAlpha = 0.42f,
+        preset = CursorTuningPreset.BALANCED
     )
 
     private val _uiState = MutableStateFlow(AuraUiState())
@@ -170,8 +190,13 @@ class AuraViewModel(
     private val modeLastDropped = mutableMapOf<VisionInputMode, Long>()
     private var lastPerfParseErrorRaw: String? = null
     private var lastPresetAppliedAtMs: Long = 0L
+    private var lastPerfStateTransitionMs: Long = 0L
+    private var lastPerfPolicyApplyMs: Long = 0L
+    private var userPreferredVisionMode: VisionInputMode = VisionInputMode.BALANCED
+    private var userPreferredCursorPreset: CursorTuningPreset = CursorTuningPreset.BALANCED
 
     init {
+        checkOverlayServiceRunning()
         viewModelScope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 _uiState.update {
@@ -180,6 +205,10 @@ class AuraViewModel(
                         trackingMode = settings.trackingMode,
                         clickHoldMs = settings.clickHoldMs,
                         cursorSmoothingAlpha = settings.cursorSmoothingAlpha,
+                        cursorTuningPreset = settings.cursorTuningPreset,
+                        invertX = settings.invertX,
+                        invertY = settings.invertY,
+                        autoPerformanceProtectEnabled = settings.autoPerformanceProtectEnabled,
                         calibrationOffsetX = settings.calibrationOffsetX,
                         calibrationOffsetY = settings.calibrationOffsetY,
                         calibrationScaleX = settings.calibrationScaleX,
@@ -201,8 +230,11 @@ class AuraViewModel(
                 }
                 processHandLandmarksUseCase = createUseCase(
                     clickHoldMs = settings.clickHoldMs,
-                    smoothingAlpha = settings.cursorSmoothingAlpha
+                    smoothingAlpha = settings.cursorSmoothingAlpha,
+                    preset = settings.cursorTuningPreset
                 )
+                userPreferredVisionMode = settings.visionInputMode
+                userPreferredCursorPreset = settings.cursorTuningPreset
             }
         }
         viewModelScope.launch {
@@ -266,6 +298,55 @@ class AuraViewModel(
             it.copy(errorMessage = "접근성 설정에서 Aura Air Touch를 켜면 핀치로 실제 화면 탭을 실행합니다.")
         }
         telemetry.log("accessibility_settings_opened")
+    }
+
+    fun openOverlaySettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${getApplication<Application>().packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            getApplication<Application>().startActivity(intent)
+            telemetry.log("overlay_settings_opened")
+        }
+    }
+
+    fun toggleOverlayService() {
+        val context = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+            _uiState.update { it.copy(errorMessage = "다른 앱 위에 그리기 권한이 필요합니다.") }
+            openOverlaySettings()
+            return
+        }
+
+        if (_uiState.value.isOverlayServiceRunning) {
+            val intent = Intent(context, com.eunsik.aura.service.AuraOverlayService::class.java)
+            context.stopService(intent)
+            _uiState.update { it.copy(isOverlayServiceRunning = false) }
+            telemetry.log("overlay_service_stopped")
+        } else {
+            val intent = Intent(context, com.eunsik.aura.service.AuraOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            _uiState.update { it.copy(isOverlayServiceRunning = true) }
+            telemetry.log("overlay_service_started")
+        }
+    }
+
+    private fun checkOverlayServiceRunning() {
+        val manager = getApplication<Application>().getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        @Suppress("DEPRECATION")
+        val services = manager.getRunningServices(Int.MAX_VALUE)
+        for (service in services) {
+            if (com.eunsik.aura.service.AuraOverlayService::class.java.name == service.service.className) {
+                _uiState.update { it.copy(isOverlayServiceRunning = true) }
+                return
+            }
+        }
+        _uiState.update { it.copy(isOverlayServiceRunning = false) }
     }
 
     fun startMacroRecording() {
@@ -620,6 +701,18 @@ class AuraViewModel(
                 "drop_delta" to deltaDropped.toString()
             )
         )
+
+        _uiState.update { s ->
+            s.copy(
+                lastProcessMs = metrics.lastProcessMs,
+                processEmaMs = metrics.processEmaMs,
+                effectiveIntervalMs = metrics.effectiveIntervalMs,
+                droppedFrames = metrics.droppedFrames,
+                totalFrames = metrics.frameCount,
+                liveStreamRecommended = shouldRecommendLiveStream(metrics)
+            )
+        }
+        evaluateAndApplyPerformancePolicy(metrics)
     }
 
     fun onCameraPermissionDenied() {
@@ -661,7 +754,8 @@ class AuraViewModel(
         _uiState.value = _uiState.value.copy(clickHoldMs = value)
         processHandLandmarksUseCase = createUseCase(
             clickHoldMs = value,
-            smoothingAlpha = _uiState.value.cursorSmoothingAlpha
+            smoothingAlpha = _uiState.value.cursorSmoothingAlpha,
+            preset = _uiState.value.cursorTuningPreset
         )
         saveClickHoldJob?.cancel()
         saveClickHoldJob = viewModelScope.launch {
@@ -674,12 +768,44 @@ class AuraViewModel(
         _uiState.value = _uiState.value.copy(cursorSmoothingAlpha = value)
         processHandLandmarksUseCase = createUseCase(
             clickHoldMs = _uiState.value.clickHoldMs,
-            smoothingAlpha = value
+            smoothingAlpha = value,
+            preset = _uiState.value.cursorTuningPreset
         )
         saveSmoothingJob?.cancel()
         saveSmoothingJob = viewModelScope.launch {
             delay(200L)
             settingsRepository.setCursorSmoothingAlpha(value)
+        }
+    }
+
+    fun setCursorTuningPreset(preset: CursorTuningPreset) {
+        _uiState.update { it.copy(cursorTuningPreset = preset) }
+        userPreferredCursorPreset = preset
+        processHandLandmarksUseCase = createUseCase(
+            clickHoldMs = _uiState.value.clickHoldMs,
+            smoothingAlpha = _uiState.value.cursorSmoothingAlpha,
+            preset = preset
+        )
+        viewModelScope.launch { settingsRepository.setCursorTuningPreset(preset) }
+        telemetry.log("cursor_preset_changed", mapOf("preset" to preset.name))
+    }
+
+    fun setInvertAxes(invertX: Boolean, invertY: Boolean) {
+        _uiState.update { it.copy(invertX = invertX, invertY = invertY) }
+        viewModelScope.launch { settingsRepository.setInvertAxes(invertX, invertY) }
+        telemetry.log(
+            "cursor_axis_invert_changed",
+            mapOf("invertX" to invertX.toString(), "invertY" to invertY.toString())
+        )
+    }
+
+    fun setAutoPerformanceProtectEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoPerformanceProtectEnabled = enabled) }
+        viewModelScope.launch { settingsRepository.setAutoPerformanceProtectEnabled(enabled) }
+        if (!enabled) {
+            applyPerformanceState(PerformanceState.NORMAL, force = true)
+        } else {
+            lastPerfStateTransitionMs = System.currentTimeMillis()
         }
     }
 
@@ -707,6 +833,7 @@ class AuraViewModel(
     }
 
     fun setVisionInputMode(mode: VisionInputMode) {
+        userPreferredVisionMode = mode
         _uiState.value = _uiState.value.copy(
             visionInputMode = mode,
             debugStats = "vision_mode=${mode.name.lowercase()}"
@@ -1035,17 +1162,32 @@ class AuraViewModel(
         }.getOrDefault(emptyList())
     }
 
-    private fun createUseCase(clickHoldMs: Long, smoothingAlpha: Float): ProcessHandLandmarksUseCase {
+    private fun createUseCase(
+        clickHoldMs: Long,
+        smoothingAlpha: Float,
+        preset: CursorTuningPreset
+    ): ProcessHandLandmarksUseCase {
         val detector = GestureDetector(
             GestureConfig(
                 holdDurationMs = clickHoldMs
             )
         )
+        val filterParam = when (preset) {
+            CursorTuningPreset.FAST -> FilterParam(minCutoff = 1.8f, beta = 0.55f, dCutoff = 1.2f)
+            CursorTuningPreset.BALANCED -> FilterParam(minCutoff = 1.2f, beta = 0.35f, dCutoff = 1.0f)
+            CursorTuningPreset.STABLE -> FilterParam(minCutoff = 0.8f, beta = 0.20f, dCutoff = 0.9f)
+        }
+        val minCutoff = (filterParam.minCutoff + (0.60f - smoothingAlpha) * 0.9f).coerceIn(0.6f, 2.2f)
+        val beta = (filterParam.beta + (smoothingAlpha - 0.42f) * 0.9f).coerceIn(0.10f, 0.75f)
         return ProcessHandLandmarksUseCase(
             detector = detector,
             tapDetector = IndexTapGestureDetector(),
             stateMachine = GestureStateMachine(),
-            cursorFilter = LowPassFilter2D(alpha = smoothingAlpha)
+            cursorFilter = LowPassFilter2D(
+                minCutoff = minCutoff,
+                beta = beta,
+                dCutoff = filterParam.dCutoff
+            )
         )
     }
 
@@ -1053,9 +1195,11 @@ class AuraViewModel(
         nx: Float, ny: Float, rotationDegrees: Int
     ): FingerPoint {
         val s = _uiState.value
+        val sourceX = if (s.invertX) 1f - nx else nx
+        val sourceY = if (s.invertY) 1f - ny else ny
         val imgW = s.analysisImageWidth
         val imgH = s.analysisImageHeight
-        if (imgW <= 0 || imgH <= 0) return FingerPoint(nx, ny)
+        if (imgW <= 0 || imgH <= 0) return FingerPoint(sourceX, sourceY)
 
         val rotated = ((rotationDegrees % 180) + 180) % 180 != 0
         val camW = if (rotated) imgH else imgW
@@ -1063,7 +1207,7 @@ class AuraViewModel(
         val camAspect = camW.toFloat() / camH.toFloat()
 
         val screen = screenSize()
-        if (screen.width <= 0 || screen.height <= 0) return FingerPoint(nx, ny)
+        if (screen.width <= 0 || screen.height <= 0) return FingerPoint(sourceX, sourceY)
         val screenAspect = screen.width.toFloat() / screen.height.toFloat()
 
         val ratioX: Float
@@ -1075,9 +1219,113 @@ class AuraViewModel(
             ratioX = 1f
             ratioY = camAspect / screenAspect
         }
-        val correctedX = (0.5f + (nx - 0.5f) * ratioX).coerceIn(0f, 1f)
-        val correctedY = (0.5f + (ny - 0.5f) * ratioY).coerceIn(0f, 1f)
+        val correctedX = (0.5f + (sourceX - 0.5f) * ratioX).coerceIn(0f, 1f)
+        val correctedY = (0.5f + (sourceY - 0.5f) * ratioY).coerceIn(0f, 1f)
         return FingerPoint(correctedX, correctedY)
+    }
+
+    private fun shouldRecommendLiveStream(metrics: AnalyzerMetrics): Boolean {
+        val highEma = metrics.processEmaMs > 40f
+        val highInterval = metrics.effectiveIntervalMs > 33L
+        val dropRate = if (metrics.frameCount <= 0L) 0f else metrics.droppedFrames.toFloat() / metrics.frameCount.toFloat()
+        return highEma || (highInterval && dropRate > 0.15f)
+    }
+
+    private fun evaluateAndApplyPerformancePolicy(metrics: AnalyzerMetrics) {
+        if (!_uiState.value.autoPerformanceProtectEnabled) return
+        val now = System.currentTimeMillis()
+        val current = _uiState.value.performanceState
+        val dropRate = if (metrics.frameCount <= 0L) 0f else metrics.droppedFrames.toFloat() / metrics.frameCount.toFloat()
+        val next = when (current) {
+            PerformanceState.NORMAL -> when {
+                metrics.processEmaMs >= 70f || dropRate >= 0.32f -> PerformanceState.CRITICAL
+                metrics.processEmaMs >= 52f || dropRate >= 0.22f -> PerformanceState.HOT
+                metrics.processEmaMs >= 38f || dropRate >= 0.12f -> PerformanceState.WARM
+                else -> PerformanceState.NORMAL
+            }
+            PerformanceState.WARM -> when {
+                metrics.processEmaMs >= 65f || dropRate >= 0.28f -> PerformanceState.HOT
+                metrics.processEmaMs <= 30f && dropRate <= 0.08f && now - lastPerfStateTransitionMs > 20_000L -> PerformanceState.NORMAL
+                else -> PerformanceState.WARM
+            }
+            PerformanceState.HOT -> when {
+                metrics.processEmaMs >= 80f || dropRate >= 0.36f -> PerformanceState.CRITICAL
+                metrics.processEmaMs <= 42f && dropRate <= 0.14f && now - lastPerfStateTransitionMs > 25_000L -> PerformanceState.WARM
+                else -> PerformanceState.HOT
+            }
+            PerformanceState.CRITICAL -> when {
+                metrics.processEmaMs <= 55f && dropRate <= 0.22f && now - lastPerfStateTransitionMs > 30_000L -> PerformanceState.HOT
+                else -> PerformanceState.CRITICAL
+            }
+        }
+        applyPerformanceState(next, force = false)
+    }
+
+    private fun applyPerformanceState(state: PerformanceState, force: Boolean) {
+        val now = System.currentTimeMillis()
+        val prev = _uiState.value.performanceState
+        if (!force && prev == state) return
+        if (!force && now - lastPerfPolicyApplyMs < 1500L) return
+
+        val targetVisionMode = when (state) {
+            PerformanceState.NORMAL -> userPreferredVisionMode
+            PerformanceState.WARM -> userPreferredVisionMode
+            PerformanceState.HOT -> VisionInputMode.FAST
+            PerformanceState.CRITICAL -> VisionInputMode.FAST
+        }
+        val targetPreset = when (state) {
+            PerformanceState.NORMAL -> userPreferredCursorPreset
+            PerformanceState.WARM -> CursorTuningPreset.STABLE
+            PerformanceState.HOT -> CursorTuningPreset.STABLE
+            PerformanceState.CRITICAL -> CursorTuningPreset.STABLE
+        }
+        val targetOverlay = when (state) {
+            PerformanceState.NORMAL -> OverlayDetailLevel.FULL
+            PerformanceState.WARM -> OverlayDetailLevel.LIGHT
+            PerformanceState.HOT -> OverlayDetailLevel.LIGHT
+            PerformanceState.CRITICAL -> OverlayDetailLevel.MINIMAL
+        }
+        val targetLoadScale = when (state) {
+            PerformanceState.NORMAL -> 1f
+            PerformanceState.WARM -> 1.25f
+            PerformanceState.HOT -> 1.6f
+            PerformanceState.CRITICAL -> 2.0f
+        }
+        val action = when (state) {
+            PerformanceState.NORMAL -> "restore_user_profile"
+            PerformanceState.WARM -> "stable_filter_and_interval_up"
+            PerformanceState.HOT -> "fast_mode_and_light_overlay"
+            PerformanceState.CRITICAL -> "minimal_overlay_and_max_interval"
+        }
+
+        _uiState.update {
+            it.copy(
+                performanceState = state,
+                performancePolicyAction = action,
+                visionInputMode = targetVisionMode,
+                cursorTuningPreset = targetPreset,
+                overlayDetailLevel = targetOverlay,
+                analyzerLoadScale = targetLoadScale
+            )
+        }
+        processHandLandmarksUseCase = createUseCase(
+            clickHoldMs = _uiState.value.clickHoldMs,
+            smoothingAlpha = _uiState.value.cursorSmoothingAlpha,
+            preset = targetPreset
+        )
+        lastPerfStateTransitionMs = now
+        lastPerfPolicyApplyMs = now
+        telemetry.log(
+            "performance_state_changed",
+            mapOf(
+                "from" to prev.name,
+                "to" to state.name,
+                "visionMode" to targetVisionMode.name,
+                "cursorPreset" to targetPreset.name,
+                "overlay" to targetOverlay.name,
+                "loadScale" to targetLoadScale.toString()
+            )
+        )
     }
 
     private fun screenSize(): Size {
@@ -1099,5 +1347,11 @@ class AuraViewModel(
         var sampleCount: Long = 0L,
         var totalProcessMs: Long = 0L,
         var totalDropped: Long = 0L
+    )
+
+    private data class FilterParam(
+        val minCutoff: Float,
+        val beta: Float,
+        val dCutoff: Float
     )
 }

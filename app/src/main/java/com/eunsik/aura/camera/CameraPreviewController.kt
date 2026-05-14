@@ -40,8 +40,8 @@ class CameraPreviewController {
                 val analysisResolution = ResolutionSelector.Builder()
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            // 손이 화면에 있는데도 미검출이 잦으면 입력 디테일 부족일 수 있어 한 단계 올림.
-                            Size(960, 540),
+                            // 지연 최소화 우선: MediaPipe 입력은 별도 다운스케일되므로 분석 프레임을 과하게 키우지 않는다.
+                            Size(640, 480),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                         )
                     )
@@ -50,8 +50,8 @@ class CameraPreviewController {
                     // JPEG(YUV) 대신 RGBA 직접 수신 → 인코딩/디코딩 제거로 지연·끊김 완화.
                     .setResolutionSelector(analysisResolution)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    // 큐가 깊을수록 오래된 프레임이 쌓여 체감 지연이 커짐. KEEP_ONLY_LATEST와 함께 얕게 유지.
-                    .setImageQueueDepth(2)
+                    // 큐가 깊을수록 오래된 프레임이 쌓여 체감 지연이 커짐. 최신 프레임 1장만 유지.
+                    .setImageQueueDepth(1)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 

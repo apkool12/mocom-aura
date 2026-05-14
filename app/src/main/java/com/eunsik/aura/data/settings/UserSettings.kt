@@ -1,13 +1,18 @@
 package com.eunsik.aura.data.settings
 
 import com.eunsik.aura.domain.model.TrackingMode
+import com.eunsik.aura.domain.model.CursorTuningPreset
 import com.eunsik.aura.domain.model.VisionInputMode
 
 data class UserSettings(
     val onboardingDone: Boolean = false,
     val trackingMode: TrackingMode = TrackingMode.DUMMY,
     val clickHoldMs: Long = 500L,
-    val cursorSmoothingAlpha: Float = 0.28f,
+    val cursorSmoothingAlpha: Float = 0.42f,
+    val cursorTuningPreset: CursorTuningPreset = CursorTuningPreset.BALANCED,
+    val invertX: Boolean = false,
+    val invertY: Boolean = false,
+    val autoPerformanceProtectEnabled: Boolean = true,
     val calibrationOffsetX: Float = 0f,
     val calibrationOffsetY: Float = 0f,
     val calibrationScaleX: Float = 1f,

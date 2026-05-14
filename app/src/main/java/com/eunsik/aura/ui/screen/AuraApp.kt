@@ -18,9 +18,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,7 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +105,7 @@ import com.eunsik.aura.ui.screen.components.CameraPipSection
 import com.eunsik.aura.domain.macro.AuraMacro
 import com.eunsik.aura.domain.model.HandRecognitionState
 import com.eunsik.aura.domain.model.TrackingMode
+import com.eunsik.aura.domain.model.CursorTuningPreset
 import com.eunsik.aura.domain.model.VisionInputMode
 import com.eunsik.aura.ui.theme.AuraBackgroundStart
 import com.eunsik.aura.ui.theme.AuraBackgroundEnd
@@ -127,6 +130,45 @@ import com.eunsik.aura.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+
+data class PerfModeStat(
+    val mode: String,
+    val avgMs: Long,
+    val drop: Long
+)
+
+fun calculateSeverityColor(
+    modeStat: PerfModeStat,
+    warningAvgMs: Long,
+    criticalAvgMs: Long,
+    warningDrop: Long,
+    criticalDrop: Long
+): Color {
+    return when {
+        modeStat.mode == "PARSE_ERR" -> AuraError
+        modeStat.avgMs >= criticalAvgMs || modeStat.drop >= criticalDrop -> AuraWarning
+        modeStat.avgMs >= warningAvgMs || modeStat.drop >= warningDrop -> Color(0xFFE8C87A)
+        else -> AuraSuccess
+    }
+}
+
+fun parsePerfByMode(raw: String): List<PerfModeStat> {
+    val parsed = raw.split(";").mapNotNull { part ->
+        if (part.isBlank()) return@mapNotNull null
+        val modeAndRest = part.split(":")
+        if (modeAndRest.size < 2) return@mapNotNull null
+        val mode = modeAndRest[0]
+        val avg = Regex("avg=(\\d+)ms").find(part)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        val drop = Regex("drop=(\\d+)").find(part)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        PerfModeStat(mode = mode, avgMs = avg, drop = drop)
+    }
+    return when {
+        parsed.isNotEmpty() -> parsed
+        raw.isBlank() -> listOf(PerfModeStat(mode = "NO_DATA", avgMs = 0L, drop = 0L))
+        else -> listOf(PerfModeStat(mode = "PARSE_ERR", avgMs = 0L, drop = 0L))
+    }
+}
 
 @Composable
 fun AuraApp() {
@@ -213,6 +255,8 @@ fun AuraApp() {
                     isPinching = uiState.isPinching,
                     analysisImageWidth = uiState.analysisImageWidth,
                     analysisImageHeight = uiState.analysisImageHeight,
+                    analyzerLoadScale = uiState.analyzerLoadScale,
+                    overlayDetailLevel = uiState.overlayDetailLevel,
                     onLandmarkResult = viewModel::onCameraLandmarks,
                     onMetricsText = viewModel::onAnalyzerMetricsText,
                     onMetricsSample = viewModel::onAnalyzerMetricsSample,
@@ -225,31 +269,13 @@ fun AuraApp() {
                 AuraScreen.MAIN -> AuraMainContent(
                     isAirTouchEnabled = uiState.isAirTouchEnabled,
                     onToggleAirTouch = viewModel::toggleAirTouch,
-                    handState = uiState.recognitionState,
                     trackingMode = uiState.trackingMode,
                     onToggleTrackingMode = viewModel::toggleTrackingMode,
-                    debugStats = uiState.debugStats,
                     errorMessage = uiState.errorMessage,
                     hasCameraPermission = hasCameraPermission,
                     onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    clickHoldMs = uiState.clickHoldMs,
-                    onClickHoldChange = viewModel::updateClickHoldMs,
-                    cursorSmoothingAlpha = uiState.cursorSmoothingAlpha,
-                    onCursorSmoothingChange = viewModel::updateCursorSmoothingAlpha,
-                    isCalibrating = uiState.isCalibrating,
-                    calibrationProgress = uiState.calibrationProgress,
-                    onStartCalibration = viewModel::startCalibration,
-                    calibrationScaleX = uiState.calibrationScaleX,
-                    calibrationScaleY = uiState.calibrationScaleY,
-                    onCalibrationScaleChange = viewModel::updateCalibrationScale,
-                    onResetCalibration = viewModel::resetCalibration,
-                    visionInputMode = uiState.visionInputMode,
-                    onVisionInputModeChange = viewModel::setVisionInputMode,
-                    calibrationStage = uiState.calibrationStage,
                     onOpenSettings = viewModel::openSettings,
                     onOpenGuide = viewModel::openGuideOverlay,
-                    sessionPerfSummary = uiState.sessionPerfSummary,
-                    mediaPipeModelLoaded = uiState.mediaPipeModelLoaded,
                     accessibilityTouchEnabled = uiState.accessibilityTouchEnabled,
                     onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
                     macros = uiState.macros,
@@ -259,7 +285,9 @@ fun AuraApp() {
                     onDiscardMacroRecording = viewModel::discardMacroRecording,
                     onSaveMacroRecording = viewModel::saveMacroRecording,
                     onDeleteMacro = viewModel::deleteMacro,
-                    onPlayMacro = viewModel::playMacro
+                    onPlayMacro = viewModel::playMacro,
+                    isOverlayServiceRunning = uiState.isOverlayServiceRunning,
+                    onToggleOverlayService = viewModel::toggleOverlayService
                 )
                 AuraScreen.SETTINGS -> AuraSettingsScreen(
                     experimentalVisionPathEnabled = uiState.experimentalVisionPathEnabled,
@@ -284,6 +312,17 @@ fun AuraApp() {
                     perfPresetButtonsEnabled = uiState.perfPresetButtonsEnabled,
                     onPerfThresholdChange = viewModel::updatePerfThresholds,
                     onPerfPresetApply = viewModel::applyPerfThresholdPreset,
+                    cursorTuningPreset = uiState.cursorTuningPreset,
+                    onCursorTuningPresetChange = viewModel::setCursorTuningPreset,
+                    invertX = uiState.invertX,
+                    invertY = uiState.invertY,
+                    onInvertAxesChange = viewModel::setInvertAxes,
+                    lastProcessMs = uiState.lastProcessMs,
+                    processEmaMs = uiState.processEmaMs,
+                    effectiveIntervalMs = uiState.effectiveIntervalMs,
+                    droppedFrames = uiState.droppedFrames,
+                    totalFrames = uiState.totalFrames,
+                    liveStreamRecommended = uiState.liveStreamRecommended,
                     onClose = viewModel::closeSettings
                 )
             }
@@ -328,31 +367,13 @@ private fun AuraOnboardingOverlay(onStart: () -> Unit) {
 private fun AuraMainContent(
     isAirTouchEnabled: Boolean,
     onToggleAirTouch: () -> Unit,
-    handState: HandRecognitionState,
     trackingMode: TrackingMode,
     onToggleTrackingMode: () -> Unit,
-    debugStats: String,
     errorMessage: String?,
     hasCameraPermission: Boolean,
     onRequestPermission: () -> Unit,
-    clickHoldMs: Long,
-    onClickHoldChange: (Long) -> Unit,
-    cursorSmoothingAlpha: Float,
-    onCursorSmoothingChange: (Float) -> Unit,
-    isCalibrating: Boolean,
-    calibrationProgress: Float,
-    onStartCalibration: () -> Unit,
-    calibrationScaleX: Float,
-    calibrationScaleY: Float,
-    onCalibrationScaleChange: (Float, Float) -> Unit,
-    onResetCalibration: () -> Unit,
-    visionInputMode: VisionInputMode,
-    onVisionInputModeChange: (VisionInputMode) -> Unit,
-    calibrationStage: CalibrationStage,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
-    sessionPerfSummary: SessionPerfSummary,
-    mediaPipeModelLoaded: Boolean?,
     accessibilityTouchEnabled: Boolean,
     onOpenAccessibilitySettings: () -> Unit,
     macros: List<AuraMacro>,
@@ -362,7 +383,9 @@ private fun AuraMainContent(
     onDiscardMacroRecording: () -> Unit,
     onSaveMacroRecording: (String) -> Unit,
     onDeleteMacro: (String) -> Unit,
-    onPlayMacro: (String) -> Unit
+    onPlayMacro: (String) -> Unit,
+    isOverlayServiceRunning: Boolean,
+    onToggleOverlayService: () -> Unit
 ) {
     var showMacroPanel by remember { mutableStateOf(false) }
     var macroDraftName by remember { mutableStateOf("") }
@@ -411,7 +434,7 @@ private fun AuraMainContent(
                     modifier = Modifier.align(Alignment.CenterEnd)
                 ) {
                     IconButton(onClick = onOpenGuide) {
-                        Icon(Icons.Filled.Help, contentDescription = "help", tint = AuraTextPrimary)
+                        Icon(Icons.AutoMirrored.Filled.Help, contentDescription = "help", tint = AuraTextPrimary)
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Filled.Menu, contentDescription = "menu", tint = AuraTextPrimary)
@@ -472,6 +495,22 @@ private fun AuraMainContent(
             Spacer(modifier = Modifier.height(6.dp))
             OutlinedButton(onClick = onOpenAccessibilitySettings) {
                 Text("실제 터치 권한 열기", color = AuraTextPrimary)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "외부 앱에서 사용 (백그라운드)",
+                    color = AuraTextPrimary,
+                    fontSize = 15.sp
+                )
+                Switch(
+                    checked = isOverlayServiceRunning,
+                    onCheckedChange = { onToggleOverlayService() }
+                )
             }
 
             if (!errorMessage.isNullOrBlank()) {
@@ -566,6 +605,17 @@ private fun AuraSettingsScreen(
     perfPresetButtonsEnabled: Boolean,
     onPerfThresholdChange: (Long, Long, Long, Long) -> Unit,
     onPerfPresetApply: (String) -> Unit,
+    cursorTuningPreset: CursorTuningPreset,
+    onCursorTuningPresetChange: (CursorTuningPreset) -> Unit,
+    invertX: Boolean,
+    invertY: Boolean,
+    onInvertAxesChange: (Boolean, Boolean) -> Unit,
+    lastProcessMs: Long,
+    processEmaMs: Float,
+    effectiveIntervalMs: Long,
+    droppedFrames: Long,
+    totalFrames: Long,
+    liveStreamRecommended: Boolean,
     onClose: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -643,6 +693,58 @@ private fun AuraSettingsScreen(
             shape = RoundedCornerShape(14.dp)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
+                Text("커서 추적 프리셋", color = AuraTextPrimary, fontSize = 15.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = cursorTuningPreset == CursorTuningPreset.FAST,
+                        onClick = { onCursorTuningPresetChange(CursorTuningPreset.FAST) },
+                        label = { Text("빠름") }
+                    )
+                    FilterChip(
+                        selected = cursorTuningPreset == CursorTuningPreset.BALANCED,
+                        onClick = { onCursorTuningPresetChange(CursorTuningPreset.BALANCED) },
+                        label = { Text("기본") }
+                    )
+                    FilterChip(
+                        selected = cursorTuningPreset == CursorTuningPreset.STABLE,
+                        onClick = { onCursorTuningPresetChange(CursorTuningPreset.STABLE) },
+                        label = { Text("안정") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("좌우 반전", color = AuraTextSecondary, fontSize = 13.sp)
+                    Switch(
+                        checked = invertX,
+                        onCheckedChange = { onInvertAxesChange(it, invertY) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("상하 반전", color = AuraTextSecondary, fontSize = 13.sp)
+                    Switch(
+                        checked = invertY,
+                        onCheckedChange = { onInvertAxesChange(invertX, it) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.Black.copy(alpha = 0.30f),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Text("기본 Vision 모드", color = AuraTextPrimary, fontSize = 15.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -660,6 +762,28 @@ private fun AuraSettingsScreen(
                         selected = defaultVisionInputMode == VisionInputMode.QUALITY,
                         onClick = { onDefaultVisionModeChange(VisionInputMode.QUALITY) },
                         label = { Text("QUAL") }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.Black.copy(alpha = 0.30f),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("실시간 분석 지표", color = AuraTextPrimary, fontSize = 15.sp)
+                Text("last=${lastProcessMs}ms / ema=${"%.1f".format(processEmaMs)}ms", color = AuraTextSecondary, fontSize = 12.sp)
+                Text("interval=${effectiveIntervalMs}ms", color = AuraTextSecondary, fontSize = 12.sp)
+                val dropRate = if (totalFrames <= 0L) 0f else droppedFrames.toFloat() / totalFrames.toFloat() * 100f
+                Text("drop=${droppedFrames}/${totalFrames} (${String.format(Locale.getDefault(), "%.1f", dropRate)}%)", color = AuraTextSecondary, fontSize = 12.sp)
+                if (liveStreamRecommended) {
+                    Text(
+                        text = "권장: 현재 기기 부하가 높아 LIVE_STREAM 전환 검토 필요",
+                        color = AuraWarning,
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -797,7 +921,8 @@ private fun AuraSettingsScreen(
                         PerfModeStat("SAMPLE_WARN", warningAvgMs, warningDrop),
                         PerfModeStat("SAMPLE_CRIT", criticalAvgMs, criticalDrop)
                     ).forEach { sample ->
-                        val severityColor = sample.severityColor(
+                        val severityColor = calculateSeverityColor(
+                            modeStat = sample,
                             warningAvgMs = warningAvgMs,
                             criticalAvgMs = criticalAvgMs,
                             warningDrop = warningDrop,
@@ -941,8 +1066,9 @@ private fun AuraSettingsScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        parsedStats.forEach { modeStat ->
-                            val severityColor = modeStat.severityColor(
+                        for (modeStat in parsedStats) {
+                            val severityColor = calculateSeverityColor(
+                                modeStat = modeStat,
                                 warningAvgMs = warningAvgMs,
                                 criticalAvgMs = criticalAvgMs,
                                 warningDrop = warningDrop,
@@ -996,46 +1122,7 @@ private fun formatSessionLabel(summary: SessionPerfSummary): String {
         "click=${summary.clickCount} lost=${summary.handLostCount} frame=${summary.trackedFrames}"
 }
 
-private data class PerfModeStat(
-    val mode: String,
-    val avgMs: Long,
-    val drop: Long
-)
 
-private fun PerfModeStat.severityColor(): Color {
-    return severityColor(50L, 80L, 1L, 5L)
-}
-
-private fun PerfModeStat.severityColor(
-    warningAvgMs: Long,
-    criticalAvgMs: Long,
-    warningDrop: Long,
-    criticalDrop: Long
-): Color {
-    return when {
-        mode == "PARSE_ERR" -> AuraError
-        avgMs >= criticalAvgMs || drop >= criticalDrop -> AuraWarning
-        avgMs >= warningAvgMs || drop >= warningDrop -> Color(0xFFE8C87A)
-        else -> AuraSuccess
-    }
-}
-
-private fun parsePerfByMode(raw: String): List<PerfModeStat> {
-    val parsed = raw.split(";").mapNotNull { part ->
-        if (part.isBlank()) return@mapNotNull null
-        val modeAndRest = part.split(":")
-        if (modeAndRest.size < 2) return@mapNotNull null
-        val mode = modeAndRest[0]
-        val avg = Regex("avg=(\\d+)ms").find(part)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-        val drop = Regex("drop=(\\d+)").find(part)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-        PerfModeStat(mode = mode, avgMs = avg, drop = drop)
-    }
-    return when {
-        parsed.isNotEmpty() -> parsed
-        raw.isBlank() -> listOf(PerfModeStat(mode = "NO_DATA", avgMs = 0L, drop = 0L))
-        else -> listOf(PerfModeStat(mode = "PARSE_ERR", avgMs = 0L, drop = 0L))
-    }
-}
 
 @Composable
 private fun ConfigCompareRow(
@@ -1052,214 +1139,6 @@ private fun ConfigCompareRow(
         Text(text = left, color = color, fontSize = 12.sp, fontWeight = weight, modifier = Modifier.weight(1.3f))
         Text(text = middle, color = color, fontSize = 12.sp, fontWeight = weight, modifier = Modifier.weight(1f))
         Text(text = right, color = rightColor, fontSize = 12.sp, fontWeight = weight, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun AuraTuningPanel(
-    clickHoldMs: Long,
-    onClickHoldChange: (Long) -> Unit,
-    cursorSmoothingAlpha: Float,
-    onCursorSmoothingChange: (Float) -> Unit,
-    isCalibrating: Boolean,
-    calibrationProgress: Float,
-    onStartCalibration: () -> Unit,
-    calibrationScaleX: Float,
-    calibrationScaleY: Float,
-    onCalibrationScaleChange: (Float, Float) -> Unit,
-    onResetCalibration: () -> Unit,
-    visionInputMode: VisionInputMode,
-    onVisionInputModeChange: (VisionInputMode) -> Unit,
-    calibrationStage: CalibrationStage
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = Color.Black.copy(alpha = 0.30f),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(
-                text = "클릭 유지시간: ${clickHoldMs}ms",
-                color = AuraTextSecondary,
-                fontSize = 13.sp
-            )
-            Slider(
-                value = clickHoldMs.toFloat(),
-                onValueChange = { onClickHoldChange(it.toLong()) },
-                valueRange = 300f..1200f
-            )
-            Text(
-                text = "커서 스무딩: ${"%.2f".format(cursorSmoothingAlpha)}",
-                color = AuraTextSecondary,
-                fontSize = 13.sp
-            )
-            Slider(
-                value = cursorSmoothingAlpha,
-                onValueChange = onCursorSmoothingChange,
-                valueRange = 0.10f..0.60f
-            )
-            Text(
-                text = "캘리브레이션 스케일 X: ${"%.2f".format(calibrationScaleX)}",
-                color = AuraTextSecondary,
-                fontSize = 13.sp
-            )
-            Slider(
-                value = calibrationScaleX,
-                onValueChange = { onCalibrationScaleChange(it, calibrationScaleY) },
-                valueRange = 0.6f..1.6f
-            )
-            Text(
-                text = "캘리브레이션 스케일 Y: ${"%.2f".format(calibrationScaleY)}",
-                color = AuraTextSecondary,
-                fontSize = 13.sp
-            )
-            Slider(
-                value = calibrationScaleY,
-                onValueChange = { onCalibrationScaleChange(calibrationScaleX, it) },
-                valueRange = 0.6f..1.6f
-            )
-            OutlinedButton(
-                onClick = onStartCalibration,
-                enabled = !isCalibrating
-            ) {
-                Text(
-                    text = if (isCalibrating) {
-                        "캘리브레이션 진행중 ${((calibrationProgress * 100f).toInt())}%"
-                    } else {
-                        "커서 캘리브레이션 시작"
-                    },
-                    color = AuraTextPrimary
-                )
-            }
-            OutlinedButton(onClick = onResetCalibration, enabled = !isCalibrating) {
-                Text("캘리브레이션 초기화", color = AuraTextPrimary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = visionInputMode == VisionInputMode.FAST,
-                    onClick = { onVisionInputModeChange(VisionInputMode.FAST) },
-                    label = { Text("FAST") }
-                )
-                FilterChip(
-                    selected = visionInputMode == VisionInputMode.BALANCED,
-                    onClick = { onVisionInputModeChange(VisionInputMode.BALANCED) },
-                    label = { Text("BAL") }
-                )
-                FilterChip(
-                    selected = visionInputMode == VisionInputMode.QUALITY,
-                    onClick = { onVisionInputModeChange(VisionInputMode.QUALITY) },
-                    label = { Text("QUAL") }
-                )
-            }
-            if (calibrationStage != CalibrationStage.IDLE) {
-                Text(
-                    text = when (calibrationStage) {
-                        CalibrationStage.CENTER_HOLD -> "단계 1: 중앙 고정 중"
-                        CalibrationStage.EDGE_TRACE -> "단계 2: 가장자리 트레이스 중"
-                        CalibrationStage.IDLE -> ""
-                    },
-                    color = AuraWarning,
-                    fontSize = 12.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AuraActivationButton(active: Boolean, onClick: () -> Unit) {
-    val bgColor = if (active) AuraButtonDark else AuraButtonLight
-    val logoStrokeColor = if (active) Color.White else Color.Black
-    val glowAlpha by animateFloatAsState(targetValue = if (active) 1f else 0.0f, label = "glow")
-
-    Box(contentAlignment = Alignment.Center) {
-        if (active) {
-            Box(
-                modifier = Modifier
-                    .size(320.dp)
-                    .blur(48.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                AuraGlowPink.copy(alpha = 0.65f * glowAlpha),
-                                AuraGlowAmber.copy(alpha = 0.35f * glowAlpha),
-                                AuraGlowCyan.copy(alpha = 0.15f * glowAlpha),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-            )
-        }
-        
-        Surface(
-            modifier = Modifier
-                .size(240.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick
-                ),
-            shape = CircleShape,
-            color = Color.Transparent
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (active) {
-                                listOf(Color(0xFF2A1016), Color(0xFF0F050A))
-                            } else {
-                                listOf(Color(0xFFFAFAFA), Color(0xFFEBEBEB))
-                            }
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val path = androidx.compose.ui.graphics.Path().apply {
-                        val cx = size.width / 2
-                        val cy = size.height / 2
-                        
-                        // "A" left stroke
-                        moveTo(cx - 50f, cy + 60f)
-                        lineTo(cx - 10f, cy - 70f)
-                        
-                        // "A" right stroke
-                        lineTo(cx + 30f, cy + 60f)
-                        
-                        // Horizontal curve and "r" shape
-                        moveTo(cx - 35f, cy + 10f)
-                        quadraticBezierTo(cx + 10f, cy - 20f, cx + 45f, cy - 30f)
-                        quadraticBezierTo(cx + 65f, cy - 30f, cx + 60f, cy - 10f)
-                        lineTo(cx + 40f, cy + 60f)
-                    }
-
-                    drawPath(
-                        path = path,
-                        color = logoStrokeColor,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = 6.dp.toPx(),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                            join = androidx.compose.ui.graphics.StrokeJoin.Round
-                        )
-                    )
-                    
-                    if (active) {
-                        drawPath(
-                            path = path,
-                            color = Color.White.copy(alpha = 0.5f),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 12.dp.toPx(),
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                                join = androidx.compose.ui.graphics.StrokeJoin.Round
-                            )
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1447,13 +1326,13 @@ private fun AuraCursorOverlay(
         drawCircle(
             color = Color.White.copy(alpha = if (clickFlash) 0.95f else 0.78f),
             radius = radius,
-            center = androidx.compose.ui.geometry.Offset(px, py)
+            center = Offset(px, py)
         )
         drawCircle(
             color = Color.Black.copy(alpha = 0.4f),
             radius = radius + 8.dp.toPx(),
             style = Stroke(width = 3.dp.toPx()),
-            center = androidx.compose.ui.geometry.Offset(px, py)
+            center = Offset(px, py)
         )
     }
 }
@@ -1560,20 +1439,20 @@ fun AuraSplashScreen(onFinished: () -> Unit) {
     }
 
     // SVG 경로 데이터를 Compose Path로 변환 (제공해주신 최신 SVG 데이터 기준)
-    val pathA_Body = remember {
+    val pathABody = remember {
         Path().apply {
             moveTo(6.50063f, 140.309f)
             cubicTo(20.941f, 86.5238f, 42.9415f, 6.60286f, 43.4774f, 2.58364f)
             cubicTo(44.0133f, -1.43557f, 80.4542f, 140.309f, 80.4542f, 140.309f)
         }
     }
-    val pathA_Bar = remember {
+    val pathABar = remember {
         Path().apply {
             moveTo(13.2057f, 62.2168f)
             lineTo(76.6941f, 29.9487f)
         }
     }
-    val pathR_Body = remember {
+    val pathRBody = remember {
         Path().apply {
             moveTo(45.0546f, 77.0122f)
             cubicTo(45.0546f, 77.0122f, 80.8161f, 137.784f, 61.3544f, 141.376f)
@@ -1616,18 +1495,18 @@ fun AuraSplashScreen(onFinished: () -> Unit) {
             
             // 계산된 여백(dx, dy)만큼 이동한 후, 로고 스케일 적용
             translate(left = dx, top = dy) {
-                scale(scale = finalScale, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                scale(scale = finalScale, pivot = Offset.Zero) {
                     // 1단계: A 몸통 (0.0 ~ 1.0) - 흰색
                     if (p > 0f) {
-                        drawPathSegment(pathA_Body, p.coerceIn(0f, 1f), SolidColor(Color.White), strokeWidth / finalScale)
+                        drawPathSegment(pathABody, p.coerceIn(0f, 1f), SolidColor(Color.White), strokeWidth / finalScale)
                     }
                     // 2단계: A 짝대기 (1.0 ~ 2.0) - 그라데이션
                     if (p > 1f) {
-                        drawPathSegment(pathA_Bar, (p - 1f).coerceIn(0f, 1f), barBrush, strokeWidth / finalScale)
+                        drawPathSegment(pathABar, (p - 1f).coerceIn(0f, 1f), barBrush, strokeWidth / finalScale)
                     }
                     // 3단계: r 몸통 (2.0 ~ 3.0) - 그라데이션
                     if (p > 2f) {
-                        drawPathSegment(pathR_Body, (p - 2f).coerceIn(0f, 1f), rBrush, strokeWidth / finalScale)
+                        drawPathSegment(pathRBody, (p - 2f).coerceIn(0f, 1f), rBrush, strokeWidth / finalScale)
                     }
                 }
             }
@@ -1653,7 +1532,7 @@ fun AuraSplashScreen(onFinished: () -> Unit) {
 }
 
 // 경로의 특정 부분까지만 그리는 헬퍼 함수
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPathSegment(
+private fun DrawScope.drawPathSegment(
     path: Path,
     progress: Float,
     brush: Brush,
@@ -1670,8 +1549,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPathSegment(
         brush = brush,
         style = Stroke(
             width = strokeWidth, 
-            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            join = androidx.compose.ui.graphics.StrokeJoin.Round
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
         )
     )
 }

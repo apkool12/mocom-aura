@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -27,9 +28,11 @@ import com.eunsik.aura.domain.config.AnalysisConfig
 import com.eunsik.aura.data.hand.MediaPipeHandLandmarkSource
 import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
+import com.eunsik.aura.domain.model.OverlayDetailLevel
 import com.eunsik.aura.domain.model.VisionInputMode
 import com.eunsik.aura.ui.theme.AuraGlowCyan
 import com.eunsik.aura.ui.theme.AuraGlowPink
+import com.eunsik.aura.camera.AnalyzerMetrics
 
 /**
  * 상단 PiP: 카메라 미리보기 + MediaPipe 손 관절 스켈레톤 오버레이.
@@ -43,9 +46,11 @@ fun CameraPipSection(
     isPinching: Boolean,
     analysisImageWidth: Int,
     analysisImageHeight: Int,
+    analyzerLoadScale: Float,
+    overlayDetailLevel: OverlayDetailLevel,
     onLandmarkResult: (HandLandmarks?) -> Unit,
     onMetricsText: (String) -> Unit,
-    onMetricsSample: (VisionInputMode, com.eunsik.aura.camera.AnalyzerMetrics) -> Unit,
+    onMetricsSample: (VisionInputMode, AnalyzerMetrics) -> Unit,
     onAnalysisFrameSize: (Int, Int) -> Unit,
     onMediaPipeModelReady: (Boolean) -> Unit,
     onCameraBindError: (Throwable) -> Unit
@@ -53,6 +58,7 @@ fun CameraPipSection(
     val context = LocalContext.current
     val lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current
     val controller = remember { CameraPreviewController() }
+    val currentLoadScale = rememberUpdatedState(analyzerLoadScale)
     val handSource = remember(context, visionInputMode) {
         MediaPipeHandLandmarkSource(
             context = context.applicationContext,
@@ -86,6 +92,7 @@ fun CameraPipSection(
                         analyzer = HandLandmarkAnalyzer(
                             handSource = handSource,
                             config = AnalysisConfig(),
+                            loadScaleProvider = { currentLoadScale.value },
                             onMetrics = { m ->
                                 onMetricsText(
                                     "frame=${m.frameCount} drop=${m.droppedFrames} " +
@@ -126,23 +133,37 @@ fun CameraPipSection(
                             rotationDegrees = lm.sourceRotationDegrees
                         )
                     }
-                    HandLandmarkTopology.connections.forEach { (from, to) ->
-                        drawLine(
-                            color = lineColor.copy(alpha = 0.86f),
-                            start = offsets[from],
-                            end = offsets[to],
-                            strokeWidth = lineStroke,
-                            cap = StrokeCap.Round
-                        )
+                    HandLandmarkTopology.connections.forEachIndexed { idx, (from, to) ->
+                        val shouldDrawLine = when (overlayDetailLevel) {
+                            OverlayDetailLevel.FULL -> true
+                            OverlayDetailLevel.LIGHT -> idx % 2 == 0
+                            OverlayDetailLevel.MINIMAL -> idx % 4 == 0
+                        }
+                        if (shouldDrawLine) {
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.86f),
+                                start = offsets[from],
+                                end = offsets[to],
+                                strokeWidth = lineStroke,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
                     offsets.forEachIndexed { index, offset ->
-                        val color = when (index) {
-                            4 -> AuraGlowCyan
-                            8 -> AuraGlowPink
-                            else -> Color.White.copy(alpha = 0.78f)
+                        val shouldDrawJoint = when (overlayDetailLevel) {
+                            OverlayDetailLevel.FULL -> true
+                            OverlayDetailLevel.LIGHT -> index % 2 == 0 || index == 4 || index == 8
+                            OverlayDetailLevel.MINIMAL -> index == 4 || index == 8
                         }
-                        val radius = if (index == 4 || index == 8) jointRadius * 1.35f else jointRadius
-                        drawCircle(color = color, radius = radius, center = offset)
+                        if (shouldDrawJoint) {
+                            val color = when (index) {
+                                4 -> AuraGlowCyan
+                                8 -> AuraGlowPink
+                                else -> Color.White.copy(alpha = 0.78f)
+                            }
+                            val radius = if (index == 4 || index == 8) jointRadius * 1.35f else jointRadius
+                            drawCircle(color = color, radius = radius, center = offset)
+                        }
                     }
                 } else {
                     val thumb = normToPreviewOffset(

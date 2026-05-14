@@ -40,7 +40,7 @@ class ProcessHandLandmarksUseCase(
             val tapResult = tapDetector.process(landmarks.points, nowMs)
             isPinching = tapResult.isCurled
             isClickTriggered = tapResult.isTapTriggered
-            rawTip = tapResult.smoothedIndexTip
+            rawTip = tapResult.indexTip
 
             if (!isPinching && !isClickTriggered) {
                 val scrollResult = scrollDetector.process(landmarks.points, nowMs)

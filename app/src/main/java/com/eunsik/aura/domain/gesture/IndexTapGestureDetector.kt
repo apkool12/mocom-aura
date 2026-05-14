@@ -20,12 +20,11 @@ class IndexTapGestureDetector(
 ) {
     private var wasCurled: Boolean = false
     private var lastTapTimeMs: Long = 0L
-    private var lastIndexTip: FingerPoint? = null
 
     data class TapResult(
         val isCurled: Boolean,
         val isTapTriggered: Boolean,
-        val smoothedIndexTip: FingerPoint
+        val indexTip: FingerPoint
     )
 
     fun process(
@@ -35,8 +34,6 @@ class IndexTapGestureDetector(
         val wrist = points[0]
         val indexMcp = points[5]
         val indexTip = points[8]
-
-        val smoothed = smoothPoint(indexTip)
 
         val tipToMcp = hypot(indexTip.x - indexMcp.x, indexTip.y - indexMcp.y)
         val mcpToWrist = hypot(indexMcp.x - wrist.x, indexMcp.y - wrist.y)
@@ -61,18 +58,7 @@ class IndexTapGestureDetector(
         return TapResult(
             isCurled = isCurled,
             isTapTriggered = tapTriggered,
-            smoothedIndexTip = smoothed
+            indexTip = indexTip
         )
-    }
-
-    private fun smoothPoint(input: FingerPoint): FingerPoint {
-        val prev = lastIndexTip ?: return input.also { lastIndexTip = it }
-        val alpha = 0.35f
-        val output = FingerPoint(
-            x = prev.x + alpha * (input.x - prev.x),
-            y = prev.y + alpha * (input.y - prev.y)
-        )
-        lastIndexTip = output
-        return output
     }
 }

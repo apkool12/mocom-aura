@@ -358,3 +358,102 @@
 - **Go/No-Go**
   - 오스크롤률이 5% 초과면 `scrollTriggerDistance`를 0.08~0.10 범위로 상향
   - 스크롤 속도가 체감 불일치면 `SWIPE_DURATION_MS`와 `swipeLength` 범위를 조정
+
+---
+
+### TS-20260511-006: 손 스켈레톤/커서 추적 지연 개선
+
+- **증상**
+  - 손을 빠르게 움직이면 PiP 스켈레톤과 화면 커서가 손 위치를 늦게 따라오는 느낌이 발생
+  - 사용자가 “손이 올라가면 커서도 바로 올라가야 하는데 속도 문제처럼 이상하다”고 보고
+- **영향**
+  - 실제 터치·스크롤 전 단계인 포인팅 신뢰도 저하
+  - 빠른 손 이동 시 오탭/오스크롤 가능성 증가
+- **재현**
+  - 실제 카메라 모드에서 검지를 편 채 위/아래로 빠르게 이동
+  - 기존 기본 smoothing alpha 0.28 상태에서 커서가 손 위치보다 뒤따라오는지 관찰
+- **원인**
+  - `IndexTapGestureDetector`에서 검지 끝 좌표를 1차 smoothing한 뒤 `ProcessHandLandmarksUseCase`의 `LowPassFilter2D`에서 다시 smoothing하여 지연이 누적됨
+  - `ImageAnalysis` 큐 깊이 2와 960x540 분석 프레임이 기기 상황에 따라 오래된 프레임 처리/비트맵 변환 비용을 키울 수 있음
+- **해결**
+  - `IndexTapGestureDetector.process()`는 탭 판정만 담당하고 cursor용 좌표는 raw index tip을 반환하도록 변경
+  - `LowPassFilter2D`를 적응형 필터로 변경
+    - 기본 alpha: 0.42
+    - 빠른 이동 시 fastAlpha: 0.82까지 상승
+    - fastMoveDistance: 0.08 정규화 거리 기준
+  - `CameraPreviewController`
+    - 분석 해상도 목표를 960x540 → 640x480으로 낮춰 변환/추론 비용 감소
+    - `ImageAnalysis` queue depth 2 → 1로 변경하여 최신 프레임만 유지
+  - `MediaPipeHandLandmarkSource`
+    - `VisionInputMode.FAST`: max input 320
+    - `VisionInputMode.BALANCED`: max input 384
+    - `VisionInputMode.QUALITY`: max input 512
+  - `LowPassFilter2DTest` 추가로 작은 이동 smoothing과 큰 이동 빠른 추적을 검증
+- **검증**
+  - `:app:assembleDebug` 성공
+  - `:app:testDebugUnitTest` 단독 실행 성공
+  - 변경 파일 IDE lint error 0건
+  - 정량 기준: queue depth 1, BALANCED 입력 최대 384px, 빠른 이동 alpha 최대 0.82
+  - 참고: `assembleDebug`와 `testDebugUnitTest`를 동시에 병렬 실행했을 때 Kotlin daemon 세션 충돌성 compile error가 1회 발생했으나, 테스트 단독 재실행에서 성공
+- **회귀 방지**
+  - 실기기 60초 세션에서 `AnalyzerMetrics.processEmaMs` p95 ≤ 40ms, drop/frame 증가 추세 없음 확인
+  - 검지 빠른 상하 이동 시 커서 방향이 손 방향과 일치하고, 체감 지연이 150ms 이하인지 확인
+  - 정확도 저하가 보이면 `VisionInputMode.QUALITY`에서 재검증
+- **Go/No-Go**
+  - 손 검출률이 90% 미만이면 BALANCED 입력 최대값을 448px로 상향
+  - 빠른 손 이동에서 커서 지연이 200ms 이상이면 smoothing alpha 기본값을 0.50~0.60 범위로 상향
+  - 손을 위로 올릴 때 커서가 반대로 내려가면 rotation/mirroring 매핑을 기기별로 분기
+
+---
+
+### TS-20260511-007: One Euro 필터 + 축 반전/프리셋 + LIVE_STREAM 전환 판단 신호
+
+- **증상**
+  - 기기별로 커서 반응 선호(빠름/안정)가 달라 단일 smoothing 값만으로는 일관된 체감 품질 확보가 어려움
+  - 일부 환경에서 손 방향과 커서 방향이 체감상 반대로 느껴질 수 있어 즉시 보정 수단이 필요
+  - 성능 저하 시 `LIVE_STREAM` 구조 전환이 필요한지 판단할 실시간 기준 부족
+- **영향**
+  - 반복 사용 시 사용자별 만족도 편차가 큼
+  - 지연/방향 이슈가 재현되더라도 원인 분기가 느려 개선 사이클이 길어짐
+- **재현**
+  - 동일 코드로 기기/조명/사용자 별 손 이동 속도를 바꿔 테스트
+  - 설정에서 튜닝 수단이 없으면 체감 품질 미스매치가 누적됨
+- **원인**
+  - 필터 파라미터가 단일 축(고정 alpha) 중심
+  - 축 반전 설정이 없어 기기/사용자 기대 좌표계 차이를 흡수하지 못함
+  - `AnalyzerMetrics`를 구조 전환 판단 신호로 직접 노출하지 않음
+- **해결**
+  - 코드 변경(필수 파일/함수)
+    - `app/src/main/java/com/eunsik/aura/domain/filter/LowPassFilter2D.kt`
+      - One Euro 기반(`minCutoff`, `beta`, `dCutoff`)으로 교체
+    - `app/src/main/java/com/eunsik/aura/ui/viewmodel/AuraViewModel.kt`
+      - `createUseCase()`에서 프리셋별 필터 파라미터 매핑
+      - `setCursorTuningPreset()`, `setInvertAxes()` 추가
+      - `applyAspectRatioCorrection()`에 `invertX`/`invertY` 반영
+      - `shouldRecommendLiveStream()` 추가
+    - `app/src/main/java/com/eunsik/aura/data/settings/UserSettings.kt`
+    - `app/src/main/java/com/eunsik/aura/data/settings/SettingsRepository.kt`
+    - `app/src/main/java/com/eunsik/aura/data/settings/DataStoreSettingsRepository.kt`
+      - `cursorTuningPreset`, `invertX`, `invertY` 영속화
+    - `app/src/main/java/com/eunsik/aura/ui/screen/AuraApp.kt`
+      - 설정 화면에 프리셋(빠름/기본/안정) + 축 반전 토글 + 실시간 분석 지표 섹션 추가
+    - `app/src/test/java/com/eunsik/aura/domain/filter/LowPassFilter2DTest.kt`
+      - 소이동 smoothing/대이동 추적/리셋 케이스 검증
+  - 신규 모델
+    - `app/src/main/java/com/eunsik/aura/domain/model/CursorTuningPreset.kt`
+- **검증**
+  - `:app:assembleDebug` 성공
+  - `:app:testDebugUnitTest` 성공
+  - 변경 파일 IDE lint error 0건
+  - 정량 기준
+    - 프리셋 3종(FAST/BALANCED/STABLE) 전환 가능
+    - 축 반전 2축(`invertX`, `invertY`) 즉시 반영 + 영속화
+    - `lastProcessMs`, `processEmaMs`, `effectiveIntervalMs`, `dropRate` UI 노출
+    - `processEmaMs > 40` 또는 `dropRate > 15% && effectiveIntervalMs > 33ms` 시 `liveStreamRecommended=true`
+- **회귀 방지**
+  - 프리셋 변경 후 60초 세션에서 오탭률 < 2%, 오스크롤률 < 3% 유지 확인
+  - 축 반전 on/off 후 손 상하/좌우 이동 방향 일치 여부를 체크리스트로 고정
+  - `liveStreamRecommended=true`가 연속 3세션 발생 시 비동기 `LIVE_STREAM` 전환 실험 브랜치 생성
+- **Go/No-Go**
+  - `liveStreamRecommended=true`가 빈번하고 p95 지연이 150ms 초과면 `RunningMode.LIVE_STREAM` 전환 Go
+  - 전환 후 검출률이 90% 미만 또는 발열/배터리 체감 악화 시 No-Go(기존 VIDEO 모드 유지)

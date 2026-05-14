@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.eunsik.aura.domain.model.CursorTuningPreset
 import com.eunsik.aura.domain.model.TrackingMode
 import com.eunsik.aura.domain.model.VisionInputMode
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +25,13 @@ class DataStoreSettingsRepository(
                 TrackingMode.valueOf(prefs[Keys.TrackingMode] ?: TrackingMode.DUMMY.name)
             }.getOrDefault(TrackingMode.DUMMY),
             clickHoldMs = prefs[Keys.ClickHoldMs] ?: 500L,
-            cursorSmoothingAlpha = prefs[Keys.CursorSmoothingAlpha] ?: 0.28f,
+            cursorSmoothingAlpha = prefs[Keys.CursorSmoothingAlpha] ?: 0.42f,
+            cursorTuningPreset = runCatching {
+                CursorTuningPreset.valueOf(prefs[Keys.CursorTuningPreset] ?: CursorTuningPreset.BALANCED.name)
+            }.getOrDefault(CursorTuningPreset.BALANCED),
+            invertX = prefs[Keys.InvertX] ?: false,
+            invertY = prefs[Keys.InvertY] ?: false,
+            autoPerformanceProtectEnabled = prefs[Keys.AutoPerformanceProtectEnabled] ?: true,
             calibrationOffsetX = prefs[Keys.CalibrationOffsetX] ?: 0f,
             calibrationOffsetY = prefs[Keys.CalibrationOffsetY] ?: 0f,
             calibrationScaleX = prefs[Keys.CalibrationScaleX] ?: 1f,
@@ -55,6 +62,21 @@ class DataStoreSettingsRepository(
 
     override suspend fun setCursorSmoothingAlpha(value: Float) {
         context.dataStore.edit { it[Keys.CursorSmoothingAlpha] = value.coerceIn(0.10f, 0.60f) }
+    }
+
+    override suspend fun setCursorTuningPreset(preset: CursorTuningPreset) {
+        context.dataStore.edit { it[Keys.CursorTuningPreset] = preset.name }
+    }
+
+    override suspend fun setInvertAxes(invertX: Boolean, invertY: Boolean) {
+        context.dataStore.edit {
+            it[Keys.InvertX] = invertX
+            it[Keys.InvertY] = invertY
+        }
+    }
+
+    override suspend fun setAutoPerformanceProtectEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AutoPerformanceProtectEnabled] = enabled }
     }
 
     override suspend fun setCalibrationOffset(x: Float, y: Float) {
@@ -112,6 +134,10 @@ class DataStoreSettingsRepository(
         val TrackingMode: Preferences.Key<String> = stringPreferencesKey("tracking_mode")
         val ClickHoldMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("click_hold_ms")
         val CursorSmoothingAlpha: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("cursor_smoothing_alpha")
+        val CursorTuningPreset: Preferences.Key<String> = stringPreferencesKey("cursor_tuning_preset")
+        val InvertX: Preferences.Key<Boolean> = booleanPreferencesKey("invert_x")
+        val InvertY: Preferences.Key<Boolean> = booleanPreferencesKey("invert_y")
+        val AutoPerformanceProtectEnabled: Preferences.Key<Boolean> = booleanPreferencesKey("auto_performance_protect_enabled")
         val CalibrationOffsetX: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_offset_x")
         val CalibrationOffsetY: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_offset_y")
         val CalibrationScaleX: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("calibration_scale_x")
