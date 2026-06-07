@@ -9,7 +9,7 @@
 ## 2) 모듈 구조
 - `app` (entry + DI wiring)
 - `core-model` (HandLandmarks, state 모델)
-- `core-gesture` (GestureDetector, smoothing/hysteresis)
+- `core-gesture` (IndexTapGestureDetector, smoothing/hysteresis)
 - `core-vision` (CameraX analyzer, hand source adapter)
 - `feature-main` (Aura main + cursor overlay)
 - `feature-settings` (민감도/캘리브레이션)
@@ -20,8 +20,8 @@
   - 동적 분석 주기(손 탐지 유무 기반)
   - ROI 적응 갱신으로 연산량 절감
 - Gesture 인식:
-  - pinch 진입/이탈 임계값 분리
-  - hold + debounce + 안정성(이동량) 조건
+  - 검지 구부림/펴짐 임계값 분리
+  - debounce + 안정성(이동량) 조건
 - Cursor 시스템:
   - 정규화 좌표 -> 화면 좌표 변환
   - EMA/Animatable로 부드러운 추종
@@ -33,6 +33,8 @@
 3. Gesture use case에서 상태 계산
 4. ViewModel이 UI state 발행
 5. Compose가 커서/인디케이터 렌더링
+
+**시각화 artifact (HTML, SSOT 아님):** [docs/artifacts/airtouch-pipeline.html](artifacts/airtouch-pipeline.html) — 탭·SVG·튜닝 프롬프트 복사. 로컬에서 브라우저로 열기.
 
 ## 5) 상태 관리 전략
 - 단일 `AuraUiState` + `StateFlow`
