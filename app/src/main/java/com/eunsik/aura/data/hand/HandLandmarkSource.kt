@@ -4,12 +4,16 @@ import androidx.camera.core.ImageProxy
 import com.eunsik.aura.domain.model.HandLandmarks
 
 /**
- * CameraX Analyzer가 프레임을 전달하면, 구현체가 손 랜드마크를 계산해 반환한다.
+ * CameraX Analyzer가 프레임을 전달하면, 구현체가 손 랜드마크 계산을 제출한다.
  * - MediaPipeHandsLandmarkSource: 실제 인식 엔진 연결 지점
  * - 향후 ML Kit/타 모델로 대체 가능
  */
 fun interface HandLandmarkSource {
-    fun detect(image: ImageProxy, roi: AnalysisRoi): HandLandmarks?
+    fun submit(
+        image: ImageProxy,
+        roi: AnalysisRoi,
+        onResult: (landmarks: HandLandmarks?, processMs: Long) -> Unit
+    ): Boolean
 }
 
 /**

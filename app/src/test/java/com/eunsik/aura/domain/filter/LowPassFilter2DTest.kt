@@ -1,10 +1,23 @@
 package com.eunsik.aura.domain.filter
 
 import com.eunsik.aura.domain.model.FingerPoint
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LowPassFilter2DTest {
+
+    @Test
+    fun `identical timestamps (dt zero) never produce NaN or Inf`() {
+        val t = 1_000_000_000L
+        val filter = LowPassFilter2D(clockNanos = { t }) // 항상 같은 시각 → dt=0
+        filter.apply(FingerPoint(0.5f, 0.5f))
+        repeat(10) {
+            val out = filter.apply(FingerPoint(0.9f, 0.1f))
+            assertFalse("x NaN/Inf", out.x.isNaN() || out.x.isInfinite())
+            assertFalse("y NaN/Inf", out.y.isNaN() || out.y.isInfinite())
+        }
+    }
 
     @Test
     fun `small movement remains smoothed`() {

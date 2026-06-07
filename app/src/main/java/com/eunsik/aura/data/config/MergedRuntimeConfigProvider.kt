@@ -15,7 +15,8 @@ class MergedRuntimeConfigProvider(
         remote.configFlow
     ) { l, r ->
         RuntimeConfig(
-            defaultVisionInputMode = r.defaultVisionInputMode,
+            // 원격 설정이 있을 때만 원격 값을 쓰고, 오프라인/미사용이면 로컬 기본값을 유지한다.
+            defaultVisionInputMode = if (r.remoteConfigAvailable) r.defaultVisionInputMode else l.defaultVisionInputMode,
             enableExperimentalVisionPath = l.enableExperimentalVisionPath || r.enableExperimentalVisionPath,
             remoteConfigAvailable = r.remoteConfigAvailable
         )

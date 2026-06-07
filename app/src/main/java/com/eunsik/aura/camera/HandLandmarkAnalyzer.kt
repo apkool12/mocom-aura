@@ -7,12 +7,11 @@ import com.eunsik.aura.data.hand.AnalysisRoi
 import com.eunsik.aura.data.hand.HandLandmarkSource
 import com.eunsik.aura.domain.config.AnalysisConfig
 import com.eunsik.aura.domain.model.HandLandmarks
-import kotlin.system.measureTimeMillis
 
 /**
  * CameraX ImageAnalysis 진입점.
  * - 프레임 주기 제한(적응형: 처리 EMA 기반으로 간격 가변 → 큐 적체·버벅임 완화)
- * - ROI 기반 분석 영역 전달
+ * - MediaPipe에는 풀프레임을 전달해 재획득률을 우선한다.
  * - 기본 성능 로그 수집
  */
 class HandLandmarkAnalyzer(
@@ -20,18 +19,16 @@ class HandLandmarkAnalyzer(
     private val config: AnalysisConfig = AnalysisConfig(),
     private val loadScaleProvider: () -> Float = { 1f },
     private val onMetrics: (AnalyzerMetrics) -> Unit = {},
-    private val onAnalysisFrameSize: ((Int, Int) -> Unit)? = null,
     private val onLandmarks: (HandLandmarks?) -> Unit
 ) : ImageAnalysis.Analyzer {
 
     private var lastAnalyzedMs: Long = 0L
-    private val defaultRoi: AnalysisRoi = AnalysisRoi(0.12f, 0.10f, 0.88f, 0.86f)
     private val fullRoi: AnalysisRoi = AnalysisRoi(0f, 0f, 1f, 1f)
-    private var roi: AnalysisRoi = defaultRoi
+    private var roi: AnalysisRoi = fullRoi
     private var frameCount: Long = 0L
     private var droppedCount: Long = 0L
+    private var skippedCount: Long = 0L
     private var detectedRecently = false
-    private var noDetectStreak: Int = 0
     /** 최근 detect 소요 시간 지수평균(ms) — 스케줄 간격 산출에 사용 */
     private var processEmaMs: Float = 14f
 
@@ -58,76 +55,65 @@ class HandLandmarkAnalyzer(
     override fun analyze(image: ImageProxy) {
         val now = System.currentTimeMillis()
         if (now - lastAnalyzedMs < intervalMs()) {
-            droppedCount++
+            skippedCount++
             image.close()
             return
         }
-        lastAnalyzedMs = now
-        onAnalysisFrameSize?.invoke(image.width, image.height)
-
-        var detected: HandLandmarks? = null
-        var retried = false
-        val elapsed = measureTimeMillis {
-            detected = runCatching { handSource.detect(image, fullRoi) }
-                .onFailure { Log.e("AuraAnalyzer", "landmark detection failed", it) }
-                .getOrNull()
+        val submitted = runCatching {
+            handSource.submit(image, fullRoi) { detected, elapsed ->
+                handleResult(detected, elapsed)
+            }
+        }.onFailure { Log.e("AuraAnalyzer", "landmark detection submit failed", it) }
+            .getOrDefault(false)
+        if (submitted) {
+            lastAnalyzedMs = now
+        } else {
+            droppedCount++
+            lastAnalyzedMs = now
         }
+        image.close()
+    }
+
+    @Synchronized
+    private fun handleResult(detected: HandLandmarks?, elapsed: Long) {
         val a = config.processTimeEmaAlpha.coerceIn(0.05f, 0.5f)
         processEmaMs = processEmaMs * (1f - a) + elapsed.toFloat() * a
         processEmaMs = processEmaMs.coerceIn(4f, 120f)
 
-        try {
-            detectedRecently = detected != null
-            if (detected != null) {
-                noDetectStreak = 0
-                // 이전 손 위치를 기준으로 ROI를 살짝 따라가게 해서 분석량을 줄인다.
-                val x = detected!!.indexFingerTip.x
-                val y = detected!!.indexFingerTip.y
-                // ROI가 과도하게 작아지면 손이 조금만 튀어도 곧바로 미검출로 떨어짐 → 최소 폭/높이를 보장.
-                val halfW = 0.33f
-                val halfH = 0.30f
-                roi = AnalysisRoi(
-                    left = (x - halfW).coerceIn(0f, 1f),
-                    top = (y - halfH).coerceIn(0f, 1f),
-                    right = (x + halfW).coerceIn(0f, 1f),
-                    bottom = (y + halfH).coerceIn(0f, 1f)
-                )
-            } else {
-                noDetectStreak++
-                // 연속 미검출이 발생하면 ROI를 빠르게 넓혀서 재획득 확률을 올린다.
-                roi = when {
-                    noDetectStreak >= 5 -> fullRoi
-                    noDetectStreak >= 2 -> defaultRoi
-                    else -> roi
-                }
-            }
-
-            frameCount++
-            val scheduledInterval = intervalMs()
-            val metrics = AnalyzerMetrics(
-                frameCount = frameCount,
-                droppedFrames = droppedCount,
-                lastProcessMs = elapsed,
-                roi = roi,
-                effectiveIntervalMs = scheduledInterval,
-                processEmaMs = processEmaMs,
-                retriedInFrame = retried
-            )
-            onMetrics(metrics)
-            if (frameCount % 45L == 0L) {
-                Log.d("AuraAnalyzer", metrics.toString())
-            }
-
-            onLandmarks(detected)
-        } finally {
-            image.close()
+        detectedRecently = detected != null
+        if (detected != null) {
+            roi = fullRoi
+        } else {
+            roi = fullRoi
         }
+
+        frameCount++
+        val metrics = AnalyzerMetrics(
+            frameCount = frameCount,
+            droppedFrames = droppedCount,
+            skippedFrames = skippedCount,
+            lastProcessMs = elapsed,
+            roi = roi,
+            effectiveIntervalMs = intervalMs(),
+            processEmaMs = processEmaMs,
+            retriedInFrame = false
+        )
+        if (frameCount % METRICS_SAMPLE_INTERVAL == 0L) {
+            onMetrics(metrics)
+        }
+        onLandmarks(detected)
+    }
+
+    private companion object {
+        /** ~2.8s@30fps — onMetrics/성능 전이 호출 빈도↓(발열·메인 핸들러 부하 완화) */
+        const val METRICS_SAMPLE_INTERVAL = 90L
     }
 }
 
 data class AnalyzerMetrics(
     val frameCount: Long,
     val droppedFrames: Long,
+    val skippedFrames: Long = 0L,
     val lastProcessMs: Long,
     val roi: AnalysisRoi,
     val effectiveIntervalMs: Long = 0L,

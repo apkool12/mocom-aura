@@ -9,12 +9,18 @@ import com.eunsik.aura.domain.model.HandRecognitionState
 class GestureStateMachine {
     private var current: HandRecognitionState = HandRecognitionState.NO_HAND
 
-    fun transition(handDetected: Boolean, isPinching: Boolean, clickTriggered: Boolean): HandRecognitionState {
+    fun transition(
+        handDetected: Boolean,
+        gestureActive: Boolean,
+        clickTriggered: Boolean,
+        scrollActive: Boolean = false
+    ): HandRecognitionState {
         current = when {
-            !handDetected -> HandRecognitionState.NO_HAND
+            !handDetected  -> HandRecognitionState.NO_HAND
             clickTriggered -> HandRecognitionState.CLICKED
-            isPinching -> HandRecognitionState.CLICK_READY
-            else -> HandRecognitionState.TRACKING
+            scrollActive   -> HandRecognitionState.SCROLL_ACTIVE
+            gestureActive  -> HandRecognitionState.CLICK_READY
+            else           -> HandRecognitionState.TRACKING
         }
         return current
     }
