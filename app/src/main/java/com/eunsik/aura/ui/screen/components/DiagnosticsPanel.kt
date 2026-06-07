@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import com.eunsik.aura.domain.model.HandRecognitionState
 import com.eunsik.aura.ui.viewmodel.SessionPerfSummary
 import com.eunsik.aura.ui.theme.AuraError
+import com.eunsik.aura.ui.theme.AuraInfo
 import com.eunsik.aura.ui.theme.AuraSuccess
 import com.eunsik.aura.ui.theme.AuraTextSecondary
 import com.eunsik.aura.ui.theme.AuraWarning
@@ -30,10 +31,11 @@ fun DiagnosticsPanel(
         "에어 터치 비활성화" to AuraTextSecondary
     } else {
         when (state) {
-            HandRecognitionState.NO_HAND -> "손 인식 안 됨" to AuraError
-            HandRecognitionState.TRACKING -> "손 인식 중" to AuraSuccess
-            HandRecognitionState.CLICK_READY -> "클릭 준비" to AuraWarning
-            HandRecognitionState.CLICKED -> "클릭 실행" to AuraSuccess
+            HandRecognitionState.NO_HAND      -> "손 인식 안 됨" to AuraError
+            HandRecognitionState.TRACKING     -> "손 인식 중" to AuraSuccess
+            HandRecognitionState.CLICK_READY  -> "클릭 준비" to AuraWarning
+            HandRecognitionState.CLICKED      -> "클릭 실행" to AuraSuccess
+            HandRecognitionState.SCROLL_ACTIVE -> "스크롤 중" to AuraInfo
         }
     }
 
