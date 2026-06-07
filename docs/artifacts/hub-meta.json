@@ -1,0 +1,13 @@
+{
+  "built_at": "2026-06-07 05:15 UTC",
+  "entry_count": 64,
+  "categories": {
+    "opt": 3,
+    "build": 3,
+    "camera": 17,
+    "gesture": 30,
+    "other": 11
+  },
+  "opt_count": 3,
+  "ssot": "docs/TROUBLESHOOTING.md"
+}

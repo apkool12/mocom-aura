@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aura · Project Overview</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --line: #e5e7eb;
+      --text: #202124;
+      --muted: #667085;
+      --accent: #ff3b4f;
+      --cyan: #00bcd4;
+      --green: #10b981;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --violet: #8b5cf6;
+      --mono: "SF Mono", "Menlo", "Consolas", monospace;
+      --sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      width: min(1180px, 100%);
+      min-height: 100vh;
+      margin: 0 auto;
+      padding: 64px;
+    }
+
+    .eyebrow {
+      display: block;
+      color: var(--accent);
+      font-size: 14px;
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 18px;
+      font-size: 30px;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid rgba(229, 231, 235, 0.8);
+      border-radius: 8px;
+      padding: 28px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    }
+
+    .left-panel { min-height: 526px; }
+    .right-stack {
+      display: grid;
+      grid-template-rows: 1fr 1fr;
+      gap: 18px;
+    }
+
+    .axis {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 26px;
+      color: #111827;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .axis::before,
+    .axis::after {
+      content: "";
+      height: 2px;
+      background: #d6d8dc;
+      flex: 1;
+    }
+
+    .axis::after {
+      flex: 1.35;
+      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%);
+    }
+
+    .layers {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+
+    .layer {
+      min-height: 86px;
+      display: grid;
+      place-items: center;
+      gap: 8px;
+      text-align: center;
+    }
+
+    .icon {
+      width: 54px;
+      height: 54px;
+      display: grid;
+      place-items: center;
+      color: #111827;
+    }
+
+    .icon svg { width: 54px; height: 54px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .icon .fill { fill: currentColor; stroke: none; }
+
+    .label {
+      color: #5f8f8f;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0;
+    }
+
+    .tree {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      font-size: 14px;
+      font-weight: 650;
+      line-height: 1.65;
+    }
+
+    .tree ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .tree li {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px;
+      align-items: baseline;
+      white-space: nowrap;
+    }
+
+    .path {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: #111827;
+    }
+
+    .desc { color: #111827; }
+    .indent { padding-left: 26px; }
+
+    .branch {
+      color: #888;
+      font-family: var(--mono);
+      letter-spacing: 0;
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      color: var(--accent);
+      font-size: 18px;
+      font-weight: 850;
+      letter-spacing: 0;
+    }
+
+    .bullet-list {
+      margin: 0;
+      padding-left: 22px;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.55;
+    }
+
+    .bullet-list li + li { margin-top: 4px; }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: #f3f4f6;
+      border: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 0.82em;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: #fafafa;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 750;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .flow-step {
+      min-height: 60px;
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--cyan);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fbfdfe;
+      font-size: 12px;
+      font-weight: 800;
+      text-align: center;
+      display: grid;
+      place-items: center;
+      position: relative;
+    }
+
+    .flow-step:not(:last-child)::after {
+      content: ">";
+      position: absolute;
+      right: -8px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #9ca3af;
+      font-family: var(--mono);
+    }
+
+    @media (max-width: 900px) {
+      .page { padding: 32px 18px; }
+      .grid { grid-template-columns: 1fr; }
+      .tree { grid-template-columns: 1fr; }
+      .layers { grid-template-columns: repeat(3, 1fr); }
+      .right-stack { grid-template-rows: none; }
+      .flow { grid-template-columns: 1fr; }
+      .flow-step:not(:last-child)::after { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <span class="eyebrow">Android</span>
+    <h1>Aura Project Architecture</h1>
+
+    <section class="grid" aria-label="Aura project architecture summary">
+      <article class="panel left-panel">
+        <div class="axis"><span>Stable policy</span><span>Android runtime details</span></div>
+
+        <div class="layers" aria-label="architecture layers">
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M18 18h28v28H18z"/><path d="M24 14v8M40 14v8M24 42v8M40 42v8M14 24h8M42 24h8M14 40h8M42 40h8"/></svg>
+            </div>
+            <div class="label">DOMAIN</div>
+          </div>
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 18h36v28H14z"/><path d="M22 26h20M22 34h12"/><path d="M50 26l8-5v22l-8-5z"/></svg>
+            </div>
+            <div class="label">CAMERA</div>
+          </div>
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="20" cy="22" r="7"/><circle cx="44" cy="22" r="7"/><circle cx="32" cy="44" r="7"/><path d="M26 24l12 0M23 38l6-8M41 38l-6-8"/></svg>
+            </div>
+            <div class="label">DATA</div>
+          </div>
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="14" y="10" width="36" height="44" rx="6"/><path d="M22 20h20M22 30h20M22 40h12"/></svg>
+            </div>
+            <div class="label">UI</div>
+          </div>
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 18h32v22H16z"/><path d="M22 46h20"/><path d="M32 40v6"/><path d="M48 26h7v8h-7"/></svg>
+            </div>
+            <div class="label">SERVICE</div>
+          </div>
+          <div class="layer">
+            <div class="icon">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M18 18h28v28H18z"/><path d="M24 30h16M24 38h10"/><path d="M46 24h8v28H26v-6"/></svg>
+            </div>
+            <div class="label">DOCS</div>
+          </div>
+        </div>
+
+        <div class="tree">
+          <ul>
+            <li><span class="branch">──</span><span><span class="path">app/</span> <span class="desc">Android application module</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">MainActivity.kt</span> <span class="desc">Compose entry</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">camera/</span> <span class="desc">CameraX preview/analyzer</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">data/</span> <span class="desc">SDK, storage, system adapters</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">domain/</span> <span class="desc">gesture policy, models, use cases</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">service/</span> <span class="desc">overlay + foreground service</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">ui/</span> <span class="desc">Compose screens + ViewModel</span></span></li>
+          </ul>
+          <ul>
+            <li><span class="branch">──</span><span><span class="path">airtouch/</span> <span class="desc">shared AirTouchEngine</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">gesture/</span> <span class="desc">tap, pinch-scroll, macro</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">hand/</span> <span class="desc">MediaPipe/Dummy sources</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">settings/</span> <span class="desc">DataStore preferences</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">telemetry/</span> <span class="desc">Logcat/Firebase logger</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">touch/</span> <span class="desc">Accessibility injection</span></span></li>
+            <li><span class="branch">──</span><span><span class="path">docs/</span> <span class="desc">PRD, spec, troubleshooting</span></span></li>
+          </ul>
+        </div>
+      </article>
+
+      <div class="right-stack">
+        <article class="panel">
+          <h2 class="section-title">입력/제어 핵심</h2>
+          <ul class="bullet-list">
+            <li>CameraX + MediaPipe Hand Landmarker</li>
+            <li><code>AirTouchEngine</code>으로 내부/외부 실행 로직 공유</li>
+            <li>LowPassFilter + calibration으로 커서 안정화</li>
+            <li>Tap, pinch-scroll, macro trigger detector 분리</li>
+            <li>Accessibility 기반 실제 OS 터치 주입</li>
+          </ul>
+          <div class="flow" aria-label="runtime flow">
+            <div class="flow-step">CameraX</div>
+            <div class="flow-step">MediaPipe</div>
+            <div class="flow-step">AirTouch</div>
+            <div class="flow-step">StateFlow</div>
+            <div class="flow-step">UI/Overlay</div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <h2 class="section-title">UX 및 운영</h2>
+          <ul class="bullet-list">
+            <li>단일 <code>AuraUiState</code> + StateFlow 단방향 상태 관리</li>
+            <li>DataStore로 설정/캘리브레이션/성능 임계값 저장</li>
+            <li>Remote Config + Firebase telemetry 운영 확장</li>
+            <li>성능 상태별 FAST 모드/오버레이 상세도 자동 조정</li>
+            <li>도메인 로직 중심 JUnit 테스트와 문서 artifact 관리</li>
+          </ul>
+          <div class="chips">
+            <span class="chip">Kotlin 1.9</span>
+            <span class="chip">Compose 2024.06</span>
+            <span class="chip">CameraX 1.4</span>
+            <span class="chip">MediaPipe 0.10.26.1</span>
+            <span class="chip">DataStore</span>
+            <span class="chip">Firebase</span>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

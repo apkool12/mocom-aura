@@ -25,3 +25,12 @@ alwaysApply: true
   - 검증 방법(재현이 재발하지 않음을 어떻게 확인했는지)
 - 해결이 “코드 변경”이면 파일/함수명을 반드시 적는다.
 
+## HTML 블로그 동기화 (자동)
+
+- `docs/TROUBLESHOOTING.md`를 추가·수정한 뒤 **반드시** 블로그 HTML을 갱신한다.
+  - 명령: `scripts/sync-troubleshooting-blog.sh` (또는 `python3 docs/artifacts/build_troubleshooting_blog.py`)
+  - 출력: `docs/artifacts/troubleshooting-blog.html`
+- 저장소에 커밋할 때는 갱신된 HTML을 **함께** 스테이징한다 (pre-commit 훅이 자동 처리).
+- Cursor 프로젝트 훅(`.cursor/hooks.json`)이 `TROUBLESHOOTING.md` 편집 시 위 스크립트를 실행한다.
+- 로컬 1회 설정: `scripts/install-githooks.sh` → `core.hooksPath=.githooks`
+

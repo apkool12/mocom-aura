@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aura Docs · 통합 허브</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons|Material+Icons+Outlined" rel="stylesheet" />
+  <link rel="stylesheet" href="_styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    .hub-layout { display: flex; flex-direction: column; gap: var(--s-4); }
+    .frame-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      overflow: hidden;
+      box-shadow: var(--shadow-1);
+    }
+    .frame-wrap iframe {
+      width: 100%;
+      height: 78vh;
+      border: 0;
+      display: block;
+      background: var(--bg);
+    }
+    .frame-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: var(--s-2) var(--s-4);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .frame-toolbar .row-icon .material-icons { color: var(--accent-strong); }
+    .frame-toolbar a { display: inline-flex; align-items: center; gap: var(--s-1); }
+    .frame-panel.is-hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-mark">A</span>
+        <span>Aura Docs</span>
+      </a>
+      <nav class="app-bar-nav" aria-label="primary">
+        <a href="index.html" class="is-active">
+          <span class="material-icons-outlined" aria-hidden="true">hub</span>
+          <span>허브</span>
+        </a>
+        <a href="airtouch-pipeline.html">
+          <span class="material-icons-outlined" aria-hidden="true">account_tree</span>
+          <span>파이프라인</span>
+        </a>
+        <a href="troubleshooting-blog.html">
+          <span class="material-icons-outlined" aria-hidden="true">bug_report</span>
+          <span>트러블슈팅</span>
+        </a>
+        <a href="../TROUBLESHOOTING.md" title="SSOT Markdown">
+          <span class="material-icons-outlined" aria-hidden="true">description</span>
+          <span>SSOT</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page hub-layout">
+    <section class="hero">
+      <span class="eyebrow"><span class="dot"></span>Documentation hub</span>
+      <h1 class="hero-title">AirTouch · 트러블슈팅 통합 뷰</h1>
+      <p class="hero-sub">
+        SSOT는 <code>docs/TROUBLESHOOTING.md</code> · 이 페이지는 Chart.js + 탭/iframe 뷰어로 항상 최신 산출물을 한 화면에서 봅니다.
+      </p>
+      <div class="chip-row">
+        <span class="chip is-accent" id="builtChip">
+          <span class="material-icons-outlined" aria-hidden="true">schedule</span>
+          <span>빌드 2026-05-21 08:41 UTC</span>
+        </span>
+        <span class="chip">
+          <span class="material-icons-outlined" aria-hidden="true">bug_report</span>
+          <span>트러블슈팅 <strong class="tnum">29</strong>건</span>
+        </span>
+        <span class="chip is-mono">
+          <span class="material-icons-outlined" aria-hidden="true">folder</span>
+          <code>docs/TROUBLESHOOTING.md</code>
+        </span>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="요약 카운트">
+      <div class="stat">
+        <span class="stat-label"><span class="material-icons-outlined" aria-hidden="true">summarize</span>전체 항목</span>
+        <span class="stat-value tnum">29</span>
+        <span class="stat-sub">TS + AURA-OPT</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label"><span class="material-icons-outlined" aria-hidden="true">speed</span>최적화</span>
+        <span class="stat-value tnum">3</span>
+        <span class="stat-sub">AURA-OPT</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label"><span class="material-icons-outlined" aria-hidden="true">photo_camera</span>카메라·MP</span>
+        <span class="stat-value tnum">13</span>
+        <span class="stat-sub">CameraX + MediaPipe</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label"><span class="material-icons-outlined" aria-hidden="true">touch_app</span>제스처·터치</span>
+        <span class="stat-value tnum">6</span>
+        <span class="stat-sub">FSM · 인젝션</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label"><span class="material-icons-outlined" aria-hidden="true">flag</span>OPT 마일스톤</span>
+        <span class="stat-value tnum">5</span>
+        <span class="stat-sub">C1 → C20</span>
+      </div>
+    </section>
+
+    <section class="chart-grid" aria-label="요약 차트">
+      <div class="chart-card">
+        <span class="chart-card-title"><span class="material-icons-outlined" aria-hidden="true">donut_small</span>카테고리 비율</span>
+        <canvas id="hubCatChart"></canvas>
+      </div>
+      <div class="chart-card">
+        <span class="chart-card-title"><span class="material-icons-outlined" aria-hidden="true">timeline</span>OPT 루프 마일스톤</span>
+        <canvas id="hubOptChart"></canvas>
+      </div>
+      <div class="chart-card">
+        <span class="chart-card-title"><span class="material-icons-outlined" aria-hidden="true">bar_chart</span>항목 수</span>
+        <canvas id="hubBarChart"></canvas>
+      </div>
+    </section>
+
+    <div class="tablist" role="tablist" aria-label="콘텐츠 뷰">
+      <button type="button" role="tab" class="is-active" data-target="panel-pipeline" aria-selected="true">
+        <span class="material-icons-outlined" aria-hidden="true">account_tree</span>
+        <span>파이프라인</span>
+      </button>
+      <button type="button" role="tab" data-target="panel-ts" aria-selected="false">
+        <span class="material-icons-outlined" aria-hidden="true">bug_report</span>
+        <span>트러블슈팅</span>
+        <span class="badge tnum">29</span>
+      </button>
+    </div>
+
+    <div id="panel-pipeline" class="frame-wrap frame-panel" role="tabpanel">
+      <div class="frame-toolbar">
+        <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">account_tree</span>airtouch-pipeline.html</span>
+        <a href="airtouch-pipeline.html" target="_blank" rel="noopener">
+          <span class="material-icons-outlined" aria-hidden="true">open_in_new</span>
+          <span>새 창에서 열기</span>
+        </a>
+      </div>
+      <iframe src="airtouch-pipeline.html" title="AirTouch 파이프라인" loading="lazy"></iframe>
+    </div>
+    <div id="panel-ts" class="frame-wrap frame-panel is-hidden" role="tabpanel">
+      <div class="frame-toolbar">
+        <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">bug_report</span>troubleshooting-blog.html</span>
+        <a href="troubleshooting-blog.html" target="_blank" rel="noopener">
+          <span class="material-icons-outlined" aria-hidden="true">open_in_new</span>
+          <span>새 창에서 열기</span>
+        </a>
+      </div>
+      <iframe src="troubleshooting-blog.html" title="트러블슈팅 블로그" loading="lazy"></iframe>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="footer-inner">
+      <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">cached</span>재생성: <code>scripts/build-docs-artifacts.sh</code></span>
+      <span>pre-commit 은 <code>troubleshooting-blog.html</code> 만 자동 갱신</span>
+      <span><a href="troubleshooting-blog.html">트러블슈팅 단독</a> · <a href="airtouch-pipeline.html">파이프라인 단독</a></span>
+    </div>
+  </footer>
+
+  <script>
+    Chart.defaults.font.family = "'Pretendard Variable', Pretendard, -apple-system, system-ui, sans-serif";
+    Chart.defaults.color = "#6B7280";
+    Chart.defaults.borderColor = "#E5E7EB";
+
+    const CAT = {
+      labels: ["최적화", "빌드·CI", "카메라", "제스처", "기타"],
+      data: [3, 3, 13, 6, 4],
+      colors: ["#10B981", "#3B82F6", "#F59E0B", "#8B5CF6", "#9CA3AF"],
+    };
+
+    new Chart(document.getElementById("hubCatChart"), {
+      type: "doughnut",
+      data: {
+        labels: CAT.labels,
+        datasets: [{ data: CAT.data, backgroundColor: CAT.colors, borderWidth: 2, borderColor: "#FFFFFF" }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: {
+            position: "bottom",
+            labels: { boxWidth: 10, font: { size: 11 }, padding: 10 },
+          },
+        },
+      },
+    });
+
+    const OPT = { labels: ["C1", "C5", "C10", "C15", "C20"], data: [1, 1, 1, 1, 1] };
+    new Chart(document.getElementById("hubOptChart"), {
+      type: "line",
+      data: {
+        labels: OPT.labels,
+        datasets: [{
+          data: OPT.data,
+          borderColor: "#00BCD4",
+          backgroundColor: "rgba(0,188,212,0.12)",
+          fill: true,
+          tension: 0.35,
+          pointBackgroundColor: "#00BCD4",
+          pointRadius: 3,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { display: false, beginAtZero: true },
+          x: { grid: { color: "#F3F4F6" }, ticks: { color: "#6B7280", font: { size: 10 } } },
+        },
+      },
+    });
+
+    new Chart(document.getElementById("hubBarChart"), {
+      type: "bar",
+      data: {
+        labels: CAT.labels,
+        datasets: [{ data: CAT.data, backgroundColor: CAT.colors, borderRadius: 6, borderSkipped: false }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, grid: { color: "#F3F4F6" }, ticks: { stepSize: 5, font: { size: 10 } } },
+          x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+        },
+      },
+    });
+
+    const tabs = document.querySelectorAll(".tablist button[data-target]");
+    const panels = document.querySelectorAll(".frame-panel");
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tabs.forEach((b) => {
+          b.classList.remove("is-active");
+          b.setAttribute("aria-selected", "false");
+        });
+        btn.classList.add("is-active");
+        btn.setAttribute("aria-selected", "true");
+        panels.forEach((p) => p.classList.add("is-hidden"));
+        document.getElementById(btn.dataset.target).classList.remove("is-hidden");
+      });
+    });
+
+    fetch("hub-meta.json").then((r) => (r.ok ? r.json() : null)).then((meta) => {
+      if (!meta) return;
+      const stamp = document.querySelector("#builtChip span:last-child");
+      if (stamp && meta.built_at) stamp.textContent = "빌드 " + meta.built_at;
+    }).catch(() => {});
+  </script>
+</body>
+</html>

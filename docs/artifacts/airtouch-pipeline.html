@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aura · AirTouch 파이프라인</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons|Material+Icons+Outlined" rel="stylesheet" />
+  <link rel="stylesheet" href="_styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    .panel { display: none; }
+    .panel.is-active { display: block; }
+
+    .grid2 { display: grid; gap: var(--s-4); grid-template-columns: 1fr 1fr; }
+    @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+
+    .flow-wrap { overflow-x: auto; margin: var(--s-2) 0 0; }
+    .flow-wrap svg { font-family: var(--font-sans); }
+
+    .metric-list { margin: 0; padding-left: 20px; font-size: 0.9rem; }
+    .metric-list li { margin: 6px 0; color: var(--text); }
+    .metric-list strong { color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+
+    .legend i.l-presentation { background: #3B82F6; }
+    .legend i.l-domain { background: #8B5CF6; }
+    .legend i.l-data { background: #00BCD4; }
+
+    .perf-normal { color: #10B981; font-weight: 600; }
+    .perf-warm { color: #F59E0B; font-weight: 600; }
+    .perf-hot { color: #F97316; font-weight: 600; }
+    .perf-crit { color: #EF4444; font-weight: 600; }
+
+    label.slider-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: var(--s-3);
+      align-items: center;
+      padding: 10px 0;
+      font-size: 0.9rem;
+      border-bottom: 1px dashed var(--border);
+    }
+    label.slider-row:last-of-type { border-bottom: 0; }
+    label.slider-row span:first-child {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--s-2);
+      color: var(--text);
+      font-weight: 500;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      max-width: 320px;
+    }
+    .val {
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: var(--accent-strong);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      border-radius: 6px;
+      min-width: 64px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    textarea#copyOut {
+      width: 100%;
+      min-height: 140px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      resize: vertical;
+      margin-top: var(--s-3);
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+
+    .badge-note {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--s-2);
+      padding: 6px 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--r-btn);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .panel h2 { font-size: 1.05rem; }
+  </style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-mark">A</span>
+        <span>Aura Docs</span>
+      </a>
+      <nav class="app-bar-nav">
+        <a href="index.html">
+          <span class="material-icons-outlined" aria-hidden="true">hub</span>
+          <span>허브</span>
+        </a>
+        <a href="airtouch-pipeline.html" class="is-active">
+          <span class="material-icons-outlined" aria-hidden="true">account_tree</span>
+          <span>파이프라인</span>
+        </a>
+        <a href="troubleshooting-blog.html">
+          <span class="material-icons-outlined" aria-hidden="true">bug_report</span>
+          <span>트러블슈팅</span>
+        </a>
+        <a href="../TECH_SPEC.md">
+          <span class="material-icons-outlined" aria-hidden="true">description</span>
+          <span>TECH_SPEC</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <span class="eyebrow"><span class="dot"></span>System overview</span>
+      <h1 class="hero-title">Aura AirTouch 파이프라인</h1>
+      <p class="hero-sub">카메라 → 랜드마크 → 제스처/커서 → 터치 인젝션 · SSOT는 <code>docs/TECH_SPEC.md</code></p>
+      <div class="chip-row">
+        <span class="chip" id="builtStamp">
+          <span class="material-icons-outlined" aria-hidden="true">schedule</span>
+          <span>로컬 브라우저 보기</span>
+        </span>
+        <span class="chip is-mono">
+          <span class="material-icons-outlined" aria-hidden="true">folder</span>
+          <code>docs/artifacts/airtouch-pipeline.html</code>
+        </span>
+      </div>
+    </section>
+
+    <nav class="section-nav" aria-label="섹션 탐색">
+      <div class="section-nav-inner">
+        <div class="tablist" role="tablist">
+          <button type="button" role="tab" class="tab-pill is-active" data-target="overview">
+            <span class="material-icons-outlined" aria-hidden="true">dashboard</span><span>Overview</span>
+          </button>
+          <button type="button" role="tab" class="tab-pill" data-target="pipeline">
+            <span class="material-icons-outlined" aria-hidden="true">photo_camera</span><span>Camera</span>
+          </button>
+          <button type="button" role="tab" class="tab-pill" data-target="fsm">
+            <span class="material-icons-outlined" aria-hidden="true">gesture</span><span>Gestures</span>
+          </button>
+          <button type="button" role="tab" class="tab-pill" data-target="perf">
+            <span class="material-icons-outlined" aria-hidden="true">speed</span><span>Performance</span>
+          </button>
+          <button type="button" role="tab" class="tab-pill" data-target="tune">
+            <span class="material-icons-outlined" aria-hidden="true">tune</span><span>Tuning</span>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- OVERVIEW -->
+    <section id="overview" class="panel is-active">
+      <div class="chart-grid" style="margin-bottom: var(--s-4);">
+        <div class="chart-card">
+          <span class="chart-card-title"><span class="material-icons-outlined" aria-hidden="true">tune</span>성능 티어 (ROI · load scale)</span>
+          <canvas id="perfTierChart"></canvas>
+        </div>
+        <div class="chart-card">
+          <span class="chart-card-title"><span class="material-icons-outlined" aria-hidden="true">schedule</span>주기 (ms)</span>
+          <canvas id="intervalChart"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">alt_route</span>두 가지 실행 경로</h2>
+        <p style="color: var(--muted); margin-bottom: var(--s-3);">동일한 <code>AirTouchEngine</code>이 랜드마크를 처리하지만, 카메라 바인딩과 UI/터치 출력 지점이 다릅니다.</p>
+        <table class="clean">
+          <thead>
+            <tr><th>모드</th><th>진입점</th><th>카메라</th><th>커서 UI</th><th>터치</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>앱 내 PiP</strong></td>
+              <td><code>AuraViewModel</code></td>
+              <td><code>CameraPipSection</code> → Analyzer · WARM+ <code>applyPerformanceTuning</code></td>
+              <td>Compose (<code>AuraApp</code>)</td>
+              <td><code>AccessibilityTouchInjector</code> (설정 시)</td>
+            </tr>
+            <tr>
+              <td><strong>외부 앱 오버레이</strong></td>
+              <td><code>AuraOverlayService</code></td>
+              <td>포그라운드 서비스 + CameraX</td>
+              <td><code>AuraCursorOverlayView</code></td>
+              <td>동일 인젝터, 서비스에서 직접</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="legend" style="margin-top: var(--s-3);">
+          <span><i class="l-presentation"></i>presentation</span>
+          <span><i class="l-domain"></i>domain</span>
+          <span><i class="l-data"></i>data</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">insights</span>신뢰성 관점 정량 지표</h2>
+        <ul class="metric-list">
+          <li><code>processEmaMs</code> p95 — 목표 <strong>≤45ms</strong> (NORMAL), 손 추적 중 추론 주기 <strong>~33ms</strong></li>
+          <li>drop/frame — 목표 <strong>≤12%</strong> · <code>AirTouchEngine.updatePerformance</code> 입력</li>
+          <li>카메라 AE <strong>15–30fps</strong> (<code>CameraPreviewController</code>) · UI 커서 <strong>60fps</strong> lerp</li>
+          <li>스크롤 — 핀치+손 이동 시만 · <strong>90ms</strong> 누적 dispatch (<code>SCROLL_DISPATCH_INTERVAL_MS</code>)</li>
+          <li>클릭 성공률 — <code>click_triggered</code> vs <code>touch_injection_failed</code></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">layers</span>핵심 파일 (요약)</h2>
+        <ul class="bullet" style="font-size: 0.9rem;">
+          <li><code>AirTouchEngine.kt</code> · <code>ProcessHandLandmarksUseCase.kt</code></li>
+          <li><code>HandLandmarkAnalyzer.kt</code> · <code>MediaPipeHandLandmarkSource.kt</code></li>
+          <li><code>PinchScrollGestureDetector.kt</code> · <code>IndexTapGestureDetector.kt</code></li>
+          <li>SSOT: <code>docs/TECH_SPEC.md</code> · <code>docs/TROUBLESHOOTING.md</code> · <code>docs/OPTIMIZATION_LOOP.md</code></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- PIPELINE / Camera -->
+    <section id="pipeline" class="panel">
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">timeline</span>엔드투엔드 데이터 흐름</h2>
+        <div class="flow-wrap">
+          <svg viewBox="0 0 920 348" width="100%" style="min-width:640px" aria-label="AirTouch pipeline">
+            <defs>
+              <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="#6B7280"/>
+              </marker>
+            </defs>
+            <rect x="10" y="8" width="900" height="52" rx="10" fill="#EFF6FF" stroke="#BFDBFE"/>
+            <text x="24" y="38" fill="#1D4ED8" font-size="11" font-weight="700">PRESENTATION</text>
+            <rect x="10" y="68" width="900" height="52" rx="10" fill="#F5F3FF" stroke="#DDD6FE"/>
+            <text x="24" y="98" fill="#6D28D9" font-size="11" font-weight="700">DOMAIN</text>
+            <rect x="10" y="128" width="900" height="52" rx="10" fill="#ECFEFF" stroke="#A5F3FC"/>
+            <text x="24" y="158" fill="#0E7490" font-size="11" font-weight="700">DATA · CAMERA</text>
+            <rect x="10" y="188" width="900" height="148" rx="10" fill="#F9FAFB" stroke="#E5E7EB"/>
+            <text x="24" y="208" fill="#6B7280" font-size="11" font-weight="700">PLATFORM · OS</text>
+            <text x="24" y="224" fill="#9CA3AF" font-size="10">CameraX · MediaPipe · Accessibility Service</text>
+
+            <g font-size="10" fill="#111827">
+              <rect x="40" y="244" width="100" height="36" rx="8" fill="#FFFFFF" stroke="#00BCD4"/>
+              <text x="90" y="262" text-anchor="middle" font-weight="600">CameraX</text>
+              <text x="90" y="276" text-anchor="middle" fill="#6B7280" font-size="9">ImageAnalysis</text>
+
+              <rect x="170" y="244" width="110" height="36" rx="8" fill="#FFFFFF" stroke="#00BCD4"/>
+              <text x="225" y="262" text-anchor="middle" font-weight="600">HandLandmark</text>
+              <text x="225" y="276" text-anchor="middle" fill="#6B7280" font-size="9">Analyzer</text>
+
+              <rect x="310" y="244" width="120" height="36" rx="8" fill="#FFFFFF" stroke="#00BCD4"/>
+              <text x="370" y="262" text-anchor="middle" font-weight="600">MediaPipe</text>
+              <text x="370" y="276" text-anchor="middle" fill="#6B7280" font-size="9">21 landmarks</text>
+
+              <rect x="460" y="138" width="130" height="40" rx="8" fill="#FFFFFF" stroke="#8B5CF6"/>
+              <text x="525" y="156" text-anchor="middle" font-weight="600">AirTouchEngine</text>
+              <text x="525" y="170" text-anchor="middle" fill="#6B7280" font-size="9">profile + perf</text>
+
+              <rect x="620" y="138" width="140" height="40" rx="8" fill="#FFFFFF" stroke="#8B5CF6"/>
+              <text x="690" y="156" text-anchor="middle" font-weight="600">ProcessHand</text>
+              <text x="690" y="170" text-anchor="middle" fill="#6B7280" font-size="9">LandmarksUseCase</text>
+
+              <rect x="460" y="78" width="100" height="34" rx="8" fill="#FFFFFF" stroke="#3B82F6"/>
+              <text x="510" y="99" text-anchor="middle" font-weight="600">ViewModel</text>
+
+              <rect x="580" y="78" width="110" height="34" rx="8" fill="#FFFFFF" stroke="#3B82F6"/>
+              <text x="635" y="99" text-anchor="middle" font-weight="600">Overlay Svc</text>
+
+              <rect x="720" y="78" width="90" height="34" rx="8" fill="#FFFFFF" stroke="#3B82F6"/>
+              <text x="765" y="95" text-anchor="middle" font-weight="600">Compose /</text>
+              <text x="765" y="106" text-anchor="middle" fill="#6B7280" font-size="9">OverlayView</text>
+
+              <rect x="780" y="138" width="110" height="40" rx="8" fill="#FFFFFF" stroke="#8B5CF6"/>
+              <text x="835" y="156" text-anchor="middle" font-weight="600">TouchInjector</text>
+              <text x="835" y="170" text-anchor="middle" fill="#6B7280" font-size="9">normalized tap</text>
+            </g>
+
+            <line x1="140" y1="262" x2="168" y2="262" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="280" y1="262" x2="308" y2="262" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="430" y1="262" x2="458" y2="178" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="590" y1="158" x2="618" y2="158" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="760" y1="158" x2="778" y2="158" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="525" y1="138" x2="525" y2="112" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="525" y1="138" x2="635" y2="112" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="690" y1="178" x2="765" y2="112" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="835" y1="138" x2="835" y2="112" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow)"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h3><span class="material-icons-outlined" aria-hidden="true">schedule</span>1. 프레임 스케줄링</h3>
+          <ul class="metric-list">
+            <li><code>HandLandmarkAnalyzer</code> — active <strong>33ms</strong>, idle <strong>250ms</strong>, EMA α<strong>0.22</strong> · padding <strong>8ms</strong></li>
+            <li>ROI halfW×halfH: NORMAL <strong>0.33×0.30</strong> · HOT <strong>0.28×0.25</strong> · CRIT <strong>0.24×0.22</strong></li>
+            <li>미검출: streak≥2 → defaultRoi · fullRoi (HOT+ <strong>2</strong>, WARM <strong>3</strong>, else <strong>5</strong>)</li>
+            <li>ROI → <code>MediaPipeHandLandmarkSource.cropToRoiIfNeeded</code> (span&lt;90% 시 크롭·복원)</li>
+            <li><code>loadScaleProvider</code> ← <code>AirTouchEngine.runtimeState.analyzerLoadScale</code></li>
+            <li>CameraX AE <strong>15–30fps</strong> · MediaPipe <strong>GPU</strong> 우선</li>
+            <li>메트릭: 90프레임마다 1회 (<code>METRICS_SAMPLE_INTERVAL=90</code>)</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3><span class="material-icons-outlined" aria-hidden="true">memory</span>2. AirTouchEngine.process</h3>
+          <ul class="metric-list">
+            <li><code>ProcessHandLandmarksUseCase.execute</code></li>
+            <li>캘리브레이션 offset/scale, invert 축</li>
+            <li>출력: <code>AirTouchFrame</code> (raw + calibrated cursor)</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3><span class="material-icons-outlined" aria-hidden="true">gesture</span>3. Use case 내부</h3>
+          <ul class="metric-list">
+            <li><code>PinchScrollGestureDetector</code> — 프레임 델타 + EMA <strong>0.50</strong>, 핀치 시 탭 억제</li>
+            <li><code>IndexTapGestureDetector</code> — curl 비율, curl 시작 시만 보조 손가락 검사</li>
+            <li><code>PinchScrollDispatchAccumulator</code> — <strong>90ms</strong> · ε=<strong>0.004</strong> SSOT</li>
+            <li>핀치 중 커서 <strong>freeze</strong> (<code>frozenCursorX/Y</code>)</li>
+            <li><code>LowPassFilter2D</code> · <code>GestureStateMachine</code> (SCROLL_ACTIVE 우선)</li>
+            <li>회전 보정: <code>rawPointToDisplayPoint</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3><span class="material-icons-outlined" aria-hidden="true">touch_app</span>4. 출력</h3>
+          <ul class="metric-list">
+            <li>클릭: <code>isClickTriggered</code> → <code>tapNormalized</code></li>
+            <li>스크롤: <code>PinchScrollDispatchAccumulator.tick</code> → 90ms <code>scrollNormalized</code></li>
+            <li>UI lerp: Compose·Overlay <strong>0.6</strong> · 핀치 시 <strong>0.35</strong></li>
+            <li>오버레이 lerp idle: SETTLE_THRESHOLD <strong>0.0004</strong> — 정착·무상태 변경 시 early-return</li>
+            <li>오버레이 status broadcast <strong>800ms</strong> · Choreographer 는 visible·이동 시만</li>
+            <li>매크로 · Telemetry</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- FSM / Gestures -->
+    <section id="fsm" class="panel">
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">device_hub</span>HandRecognitionState</h2>
+        <p style="color: var(--muted); margin-bottom: var(--s-3);">
+          <code>GestureStateMachine.transition</code> — 우선순위: 미검출 → 클릭 → <strong>스크롤</strong> → curl 준비 → 추적
+        </p>
+        <div class="flow-wrap">
+          <svg viewBox="0 0 640 200" width="100%" style="max-width:640px">
+            <defs>
+              <marker id="arrow2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="#6B7280"/>
+              </marker>
+            </defs>
+            <g font-size="11" fill="#111827">
+              <rect x="10" y="70" width="82" height="44" rx="10" fill="#FFFFFF" stroke="#E5E7EB"/>
+              <text x="51" y="97" text-anchor="middle" font-weight="600">NO_HAND</text>
+              <rect x="110" y="70" width="88" height="44" rx="10" fill="#E0F7FA" stroke="#00BCD4"/>
+              <text x="154" y="97" text-anchor="middle" font-weight="600">TRACKING</text>
+              <rect x="218" y="70" width="100" height="44" rx="10" fill="#FFFFFF" stroke="#E5E7EB"/>
+              <text x="268" y="97" text-anchor="middle" font-weight="600">CLICK_READY</text>
+              <rect x="338" y="70" width="72" height="44" rx="10" fill="#FFFFFF" stroke="#E5E7EB"/>
+              <text x="374" y="97" text-anchor="middle" font-weight="600">CLICKED</text>
+              <rect x="430" y="70" width="120" height="44" rx="10" fill="#ECFDF5" stroke="#10B981"/>
+              <text x="490" y="97" text-anchor="middle" font-weight="600">SCROLL_ACTIVE</text>
+            </g>
+            <path d="M92 92 H108" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow2)" fill="none"/>
+            <path d="M198 92 H216" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow2)" fill="none"/>
+            <path d="M318 92 H336" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow2)" fill="none"/>
+            <path d="M410 92 H428" stroke="#9CA3AF" stroke-width="1.5" marker-end="url(#arrow2)" fill="none"/>
+            <path d="M154 114 L154 155 L51 155 L51 114" stroke="#D1D5DB" fill="none" stroke-dasharray="4"/>
+            <text x="490" y="62" fill="#10B981" font-size="10" text-anchor="middle" font-weight="600">scrollActive</text>
+          </svg>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3><span class="material-icons-outlined" aria-hidden="true">ads_click</span>IndexTapGestureDetector (검지 탭)</h3>
+        <table class="clean">
+          <thead><tr><th>파라미터</th><th>기본값</th><th>의미</th></tr></thead>
+          <tbody>
+            <tr><td><code>curlThreshold</code></td><td class="tnum">0.50</td><td>tip–MCP / MCP–wrist 비율, 구부림 진입</td></tr>
+            <tr><td><code>extendThreshold</code></td><td class="tnum">0.78</td><td>히스테리시스 (펴짐 판정)</td></tr>
+            <tr><td><code>debounceMs</code></td><td class="tnum">550</td><td>연타 방지</td></tr>
+            <tr><td><code>minCurlHoldMs</code></td><td class="tnum">110</td><td>최소 유지 시간</td></tr>
+            <tr><td><code>maxAnchorMove</code></td><td class="tnum">0.039</td><td>curl 유지 중 MCP 이동만 무효화</td></tr>
+          </tbody>
+        </table>
+        <p class="badge-note" style="margin-top: var(--s-3);">
+          <span class="material-icons-outlined" aria-hidden="true">info</span>
+          21-point 미만이면 fallback: <code>indexFingerTip</code> 만으로 TRACKING (탭 없음)
+        </p>
+      </div>
+
+      <div class="card">
+        <h3><span class="material-icons-outlined" aria-hidden="true">swipe</span>PinchScrollGestureDetector (핀치 스크롤)</h3>
+        <table class="clean">
+          <thead><tr><th>파라미터</th><th>기본값</th><th>의미</th></tr></thead>
+          <tbody>
+            <tr><td><code>pinchThreshold</code></td><td class="tnum">0.28</td><td>검지·중지 끝 거리 / 손 크기</td></tr>
+            <tr><td><code>minFrameDelta</code></td><td class="tnum">0.022</td><td>EMA 후 최소 이동 — 정지 시 OFF</td></tr>
+            <tr><td><code>velSmoothing</code></td><td class="tnum">0.50</td><td>프레임 속도 EMA — tremor 억제</td></tr>
+            <tr><td><code>velocityScale</code></td><td class="tnum">3.5</td><td>프레임 속도 → 90ms 누적 dispatch</td></tr>
+            <tr><td><code>DISPATCH_INTERVAL_MS</code></td><td class="tnum">90</td><td><code>PinchScrollDispatchAccumulator</code> flush 주기</td></tr>
+            <tr><td><code>ACC_EPS</code></td><td class="tnum">0.004</td><td>누적 미달 시 inject 생략 (SSOT)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PERF -->
+    <section id="perf" class="panel">
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">shield</span>자동 성능 보호 (<code>autoPerformanceProtectEnabled</code>)</h2>
+        <p style="color: var(--muted); margin-bottom: var(--s-3);">
+          <code>updatePerformance(processEmaMs, dropRate)</code> → 상태 전이 후 effective 정책 적용
+        </p>
+        <table class="clean">
+          <thead>
+            <tr><th>상태</th><th>진입 조건 (NORMAL 기준)</th><th>vision</th><th>cursor preset</th><th>overlay</th><th>scale</th><th>ROI half</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="perf-normal">NORMAL</td><td>기본</td><td>사용자 설정</td><td>사용자 설정</td><td>FULL</td><td class="tnum">1.0×</td><td class="tnum">0.33×0.30</td></tr>
+            <tr><td class="perf-warm">WARM</td><td>EMA ≥38ms 또는 drop ≥12%</td><td>사용자</td><td>STABLE</td><td>LIGHT</td><td class="tnum">1.4× · 0.53</td><td class="tnum">0.33×0.30</td></tr>
+            <tr><td class="perf-hot">HOT</td><td>EMA ≥52ms 또는 drop ≥22%</td><td>FAST</td><td>STABLE</td><td>LIGHT</td><td class="tnum">1.85× · 0.58</td><td class="tnum"><strong>0.28×0.25</strong></td></tr>
+            <tr><td class="perf-crit">CRITICAL</td><td>EMA ≥70ms 또는 drop ≥32%</td><td>FAST</td><td>STABLE</td><td>MINIMAL</td><td class="tnum">2.4× · 0.58</td><td class="tnum"><strong>0.24×0.22</strong></td></tr>
+          </tbody>
+        </table>
+        <p class="badge-note" style="margin-top: var(--s-3);">
+          <span class="material-icons-outlined" aria-hidden="true">timer</span>
+          정책 적용 최소 간격 1500ms · 복귀는 각 상태별 cooldown(20–30s) + EMA/drop 하한
+        </p>
+      </div>
+
+      <div class="card">
+        <h3><span class="material-icons-outlined" aria-hidden="true">tune</span>VisionInputMode ↔ MediaPipe</h3>
+        <p style="color: var(--muted); margin-bottom: var(--s-3);">
+          모드 변경 시 <code>AuraOverlayService.restartCamera()</code> / ViewModel 경로에서 hand source 재생성
+        </p>
+        <ul class="metric-list">
+          <li><strong>FAST</strong> — 발열·드랍 완화 우선</li>
+          <li><strong>BALANCED</strong> — 기본</li>
+          <li><strong>QUALITY</strong> — 인식률 우선 (배터리 비용 ↑)</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- TUNE -->
+    <section id="tune" class="panel">
+      <div class="card">
+        <h2><span class="material-icons-outlined" aria-hidden="true">tune</span>제스처 파라미터 실험 → Claude/Cursor 프롬프트</h2>
+        <p style="color: var(--muted); margin-bottom: var(--s-3);">
+          슬라이더로 값을 맞춘 뒤 복사해 에이전트에 붙여넣으면 <code>IndexTapGestureDetector</code> 수정 요청에 쓸 수 있습니다.
+        </p>
+
+        <label class="slider-row">
+          <span><span class="material-icons-outlined" aria-hidden="true">straighten</span>curlThreshold</span>
+          <span class="val" id="v-curl">0.50</span>
+          <input type="range" id="curl" min="0.35" max="0.65" step="0.01" value="0.50" style="grid-column: 1 / -1;" />
+        </label>
+        <label class="slider-row">
+          <span><span class="material-icons-outlined" aria-hidden="true">open_in_full</span>extendThreshold</span>
+          <span class="val" id="v-extend">0.78</span>
+          <input type="range" id="extend" min="0.60" max="0.90" step="0.01" value="0.78" style="grid-column: 1 / -1;" />
+        </label>
+        <label class="slider-row">
+          <span><span class="material-icons-outlined" aria-hidden="true">timer</span>debounceMs</span>
+          <span class="val" id="v-debounce">550</span>
+          <input type="range" id="debounce" min="300" max="900" step="10" value="550" style="grid-column: 1 / -1;" />
+        </label>
+        <label class="slider-row">
+          <span><span class="material-icons-outlined" aria-hidden="true">hourglass_top</span>minCurlHoldMs</span>
+          <span class="val" id="v-hold">110</span>
+          <input type="range" id="hold" min="60" max="250" step="10" value="110" style="grid-column: 1 / -1;" />
+        </label>
+        <label class="slider-row">
+          <span><span class="material-icons-outlined" aria-hidden="true">control_camera</span>maxAnchorMove</span>
+          <span class="val" id="v-anchor">0.039</span>
+          <input type="range" id="anchor" min="0.015" max="0.06" step="0.001" value="0.039" style="grid-column: 1 / -1;" />
+        </label>
+
+        <div class="btn-row">
+          <button type="button" class="btn" id="btnCopy">
+            <span class="material-icons-outlined" aria-hidden="true">content_copy</span>
+            <span>Copy as prompt</span>
+          </button>
+          <button type="button" class="btn secondary" id="btnReset">
+            <span class="material-icons-outlined" aria-hidden="true">restart_alt</span>
+            <span>기본값 복원</span>
+          </button>
+        </div>
+        <textarea id="copyOut" readonly aria-label="생성된 프롬프트"></textarea>
+      </div>
+
+      <div class="card">
+        <h3><span class="material-icons-outlined" aria-hidden="true">flag</span>Go / No-Go (튜닝 후)</h3>
+        <ul class="metric-list">
+          <li>실기기 50회 탭 · 성공률 <strong>≥90%</strong></li>
+          <li>오탐(의도 없는 탭) <strong>≤5%</strong></li>
+          <li><code>lastProcessMs</code> p95 변화 <strong>±10%</strong> 이내</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site">
+    <div class="footer-inner">
+      <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">link</span><a href="index.html">통합 허브로</a></span>
+      <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">description</span>SSOT: <code>docs/TECH_SPEC.md</code></span>
+      <span class="row-icon"><span class="material-icons-outlined" aria-hidden="true">bug_report</span><a href="troubleshooting-blog.html">트러블슈팅 단독</a></span>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById("builtStamp").querySelector("span:last-child").textContent =
+      "갱신 " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+    const pills = document.querySelectorAll(".tab-pill[data-target]");
+    const panels = document.querySelectorAll(".panel");
+    pills.forEach((p) => {
+      p.addEventListener("click", () => {
+        pills.forEach((b) => b.classList.remove("is-active"));
+        p.classList.add("is-active");
+        panels.forEach((panel) => panel.classList.remove("is-active"));
+        document.getElementById(p.dataset.target).classList.add("is-active");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    Chart.defaults.font.family = "'Pretendard Variable', Pretendard, -apple-system, system-ui, sans-serif";
+    Chart.defaults.color = "#6B7280";
+    Chart.defaults.borderColor = "#E5E7EB";
+
+    new Chart(document.getElementById("perfTierChart"), {
+      type: "bar",
+      data: {
+        labels: ["NORMAL", "WARM", "HOT", "CRITICAL"],
+        datasets: [
+          { label: "ROI halfW", data: [0.33, 0.33, 0.28, 0.24], backgroundColor: "#10B981", borderRadius: 4 },
+          { label: "load scale", data: [1.0, 1.4, 1.85, 2.4], backgroundColor: "#00BCD4", borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 11 }, padding: 10 } },
+        },
+        scales: {
+          y: { beginAtZero: true, grid: { color: "#F3F4F6" }, ticks: { font: { size: 10 } } },
+          x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+        },
+      },
+    });
+
+    new Chart(document.getElementById("intervalChart"), {
+      type: "line",
+      data: {
+        labels: ["추론 active", "추론 idle", "스크롤 dispatch", "status broadcast"],
+        datasets: [{
+          data: [33, 250, 90, 800],
+          borderColor: "#00BCD4",
+          backgroundColor: "rgba(0,188,212,0.12)",
+          fill: true,
+          tension: 0.3,
+          pointBackgroundColor: "#00BCD4",
+          pointRadius: 4,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, grid: { color: "#F3F4F6" }, ticks: { font: { size: 10 } }, title: { display: true, text: "ms", color: "#6B7280", font: { size: 10 } } },
+          x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+        },
+      },
+    });
+
+    const sliderMap = {
+      curl: { out: "v-curl", fmt: (v) => Number(v).toFixed(2) },
+      extend: { out: "v-extend", fmt: (v) => Number(v).toFixed(2) },
+      debounce: { out: "v-debounce", fmt: (v) => String(Math.round(v)) },
+      hold: { out: "v-hold", fmt: (v) => String(Math.round(v)) },
+      anchor: { out: "v-anchor", fmt: (v) => Number(v).toFixed(3) },
+    };
+
+    function readParams() {
+      return {
+        curlThreshold: Number(document.getElementById("curl").value),
+        extendThreshold: Number(document.getElementById("extend").value),
+        debounceMs: Number(document.getElementById("debounce").value),
+        minCurlHoldMs: Number(document.getElementById("hold").value),
+        maxAnchorMove: Number(document.getElementById("anchor").value),
+      };
+    }
+
+    function buildPrompt() {
+      const p = readParams();
+      return [
+        "Aura IndexTapGestureDetector 파라미터를 아래 값으로 조정해 주세요.",
+        "파일: app/src/main/java/com/eunsik/aura/domain/gesture/IndexTapGestureDetector.kt",
+        "생성자 기본값만 변경하고, 기존 로직(히스테리시스·앵커·보조 손가락)은 유지하세요.",
+        "",
+        `curlThreshold = ${p.curlThreshold.toFixed(2)}f`,
+        `extendThreshold = ${p.extendThreshold.toFixed(2)}f`,
+        `debounceMs = ${p.debounceMs}L`,
+        `minCurlHoldMs = ${p.minCurlHoldMs}L`,
+        `maxAnchorMove = ${p.maxAnchorMove.toFixed(3)}f`,
+        "",
+        "검증: 실기기 50회 탭, click_triggered vs touch_injection_failed, processEmaMs p95.",
+        "회귀: IndexTapGestureDetectorTest 실행.",
+      ].join("\n");
+    }
+
+    function syncSliders() {
+      Object.entries(sliderMap).forEach(([key, { out, fmt }]) => {
+        const input = document.getElementById(key);
+        document.getElementById(out).textContent = fmt(input.value);
+      });
+      document.getElementById("copyOut").value = buildPrompt();
+    }
+
+    Object.keys(sliderMap).forEach((k) => {
+      document.getElementById(k).addEventListener("input", syncSliders);
+    });
+
+    document.getElementById("btnCopy").addEventListener("click", async () => {
+      const text = buildPrompt();
+      const out = document.getElementById("copyOut");
+      out.value = text;
+      const btn = document.getElementById("btnCopy");
+      const label = btn.querySelector("span:last-child");
+      try {
+        await navigator.clipboard.writeText(text);
+        label.textContent = "복사됨";
+        setTimeout(() => { label.textContent = "Copy as prompt"; }, 1800);
+      } catch {
+        out.select();
+      }
+    });
+
+    document.getElementById("btnReset").addEventListener("click", () => {
+      document.getElementById("curl").value = "0.50";
+      document.getElementById("extend").value = "0.78";
+      document.getElementById("debounce").value = "550";
+      document.getElementById("hold").value = "110";
+      document.getElementById("anchor").value = "0.039";
+      syncSliders();
+    });
+
+    syncSliders();
+  </script>
+</body>
+</html>

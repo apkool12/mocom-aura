@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Regenerate troubleshooting blog HTML when SSOT markdown changes.
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+
+if ! git diff --cached --name-only | grep -qE '^docs/TROUBLESHOOTING\.md$'; then
+  exit 0
+fi
+
+echo "[aura] TROUBLESHOOTING.md changed → syncing troubleshooting-blog.html"
+"$ROOT/scripts/sync-troubleshooting-blog.sh"
+git add docs/artifacts/troubleshooting-blog.html
+exit 0
