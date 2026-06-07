@@ -24,7 +24,6 @@ class DataStoreSettingsRepository(
             trackingMode = runCatching {
                 TrackingMode.valueOf(prefs[Keys.TrackingMode] ?: TrackingMode.DUMMY.name)
             }.getOrDefault(TrackingMode.DUMMY),
-            clickHoldMs = prefs[Keys.ClickHoldMs] ?: 500L,
             cursorSmoothingAlpha = prefs[Keys.CursorSmoothingAlpha] ?: 0.42f,
             cursorTuningPreset = runCatching {
                 CursorTuningPreset.valueOf(prefs[Keys.CursorTuningPreset] ?: CursorTuningPreset.BALANCED.name)
@@ -44,7 +43,13 @@ class DataStoreSettingsRepository(
             criticalAvgMs = prefs[Keys.CriticalAvgMs] ?: 80L,
             warningDrop = prefs[Keys.WarningDrop] ?: 1L,
             criticalDrop = prefs[Keys.CriticalDrop] ?: 5L,
-            macrosJson = prefs[Keys.MacrosJson] ?: ""
+            externalUseEnabled = prefs[Keys.ExternalUseEnabled] ?: false,
+            macrosJson = prefs[Keys.MacrosJson] ?: "",
+            restrictToAllowedApps = prefs[Keys.RestrictToAllowedApps] ?: false,
+            allowedAppPackages = prefs[Keys.AllowedAppPackages] ?: emptySet(),
+            scrollSensitivity = prefs[Keys.ScrollSensitivity] ?: 0.5f,
+            tapSensitivity = prefs[Keys.TapSensitivity] ?: 0.5f,
+            showGestureDebug = prefs[Keys.ShowGestureDebug] ?: false
         )
     }
 
@@ -54,10 +59,6 @@ class DataStoreSettingsRepository(
 
     override suspend fun setTrackingMode(mode: TrackingMode) {
         context.dataStore.edit { it[Keys.TrackingMode] = mode.name }
-    }
-
-    override suspend fun setClickHoldMs(value: Long) {
-        context.dataStore.edit { it[Keys.ClickHoldMs] = value.coerceIn(300L, 1200L) }
     }
 
     override suspend fun setCursorSmoothingAlpha(value: Float) {
@@ -124,15 +125,40 @@ class DataStoreSettingsRepository(
         }
     }
 
+    override suspend fun setExternalUseEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ExternalUseEnabled] = enabled }
+    }
+
     override suspend fun setMacrosJson(raw: String) {
         val capped = raw.take(120_000)
         context.dataStore.edit { it[Keys.MacrosJson] = capped }
     }
 
+    override suspend fun setRestrictToAllowedApps(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RestrictToAllowedApps] = enabled }
+    }
+
+    override suspend fun setScrollSensitivity(value: Float) {
+        context.dataStore.edit { it[Keys.ScrollSensitivity] = value.coerceIn(0f, 1f) }
+    }
+
+    override suspend fun setTapSensitivity(value: Float) {
+        context.dataStore.edit { it[Keys.TapSensitivity] = value.coerceIn(0f, 1f) }
+    }
+
+    override suspend fun setShowGestureDebug(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ShowGestureDebug] = enabled }
+    }
+
+    override suspend fun setAllowedAppPackages(packages: Set<String>) {
+        // 패키지명 개수·길이 상한으로 저장 폭주 방지
+        val capped = packages.filter { it.isNotBlank() }.take(64).map { it.take(160) }.toSet()
+        context.dataStore.edit { it[Keys.AllowedAppPackages] = capped }
+    }
+
     private object Keys {
         val OnboardingDone: Preferences.Key<Boolean> = booleanPreferencesKey("onboarding_done")
         val TrackingMode: Preferences.Key<String> = stringPreferencesKey("tracking_mode")
-        val ClickHoldMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("click_hold_ms")
         val CursorSmoothingAlpha: Preferences.Key<Float> = androidx.datastore.preferences.core.floatPreferencesKey("cursor_smoothing_alpha")
         val CursorTuningPreset: Preferences.Key<String> = stringPreferencesKey("cursor_tuning_preset")
         val InvertX: Preferences.Key<Boolean> = booleanPreferencesKey("invert_x")
@@ -148,6 +174,15 @@ class DataStoreSettingsRepository(
         val CriticalAvgMs: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("critical_avg_ms")
         val WarningDrop: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("warning_drop")
         val CriticalDrop: Preferences.Key<Long> = androidx.datastore.preferences.core.longPreferencesKey("critical_drop")
+        val ExternalUseEnabled: Preferences.Key<Boolean> = booleanPreferencesKey("external_use_enabled")
         val MacrosJson: Preferences.Key<String> = stringPreferencesKey("macros_json")
+        val RestrictToAllowedApps: Preferences.Key<Boolean> = booleanPreferencesKey("restrict_to_allowed_apps")
+        val AllowedAppPackages: Preferences.Key<Set<String>> =
+            androidx.datastore.preferences.core.stringSetPreferencesKey("allowed_app_packages")
+        val ScrollSensitivity: Preferences.Key<Float> =
+            androidx.datastore.preferences.core.floatPreferencesKey("scroll_sensitivity")
+        val TapSensitivity: Preferences.Key<Float> =
+            androidx.datastore.preferences.core.floatPreferencesKey("tap_sensitivity")
+        val ShowGestureDebug: Preferences.Key<Boolean> = booleanPreferencesKey("show_gesture_debug")
     }
 }

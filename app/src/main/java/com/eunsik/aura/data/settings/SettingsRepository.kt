@@ -9,7 +9,6 @@ interface SettingsRepository {
     val settingsFlow: Flow<UserSettings>
     suspend fun setOnboardingDone(done: Boolean)
     suspend fun setTrackingMode(mode: TrackingMode)
-    suspend fun setClickHoldMs(value: Long)
     suspend fun setCursorSmoothingAlpha(value: Float)
     suspend fun setCursorTuningPreset(preset: CursorTuningPreset)
     suspend fun setInvertAxes(invertX: Boolean, invertY: Boolean)
@@ -25,5 +24,11 @@ interface SettingsRepository {
         warningDrop: Long,
         criticalDrop: Long
     )
+    suspend fun setExternalUseEnabled(enabled: Boolean)
     suspend fun setMacrosJson(raw: String)
+    suspend fun setRestrictToAllowedApps(enabled: Boolean)
+    suspend fun setAllowedAppPackages(packages: Set<String>)
+    suspend fun setScrollSensitivity(value: Float)
+    suspend fun setTapSensitivity(value: Float)
+    suspend fun setShowGestureDebug(enabled: Boolean)
 }

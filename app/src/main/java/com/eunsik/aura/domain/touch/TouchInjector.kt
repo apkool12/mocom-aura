@@ -7,8 +7,10 @@ data class TouchInjectionResult(
 
 interface TouchInjector {
     fun tapNormalized(x: Float, y: Float): TouchInjectionResult
-    fun swipeNormalized(
-        startX: Float, startY: Float,
-        endX: Float, endY: Float
-    ): TouchInjectionResult
+
+    /**
+     * 화면 중앙 기준으로 [velocityX]/[velocityY](−1..1) 방향으로 스와이프 제스처를 주입한다.
+     * 실제 픽셀 이동 거리는 구현체에서 결정한다.
+     */
+    fun scrollNormalized(velocityX: Float, velocityY: Float): TouchInjectionResult
 }

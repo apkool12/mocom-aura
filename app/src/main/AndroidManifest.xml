@@ -5,12 +5,24 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Android 13+: 외부 앱 모드 포그라운드 서비스 알림(실행 중 표시·중지 버튼)을 보이게 하려면 필요 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 클릭·매크로 인식 시 촉각 피드백(에어터치는 화면 접촉이 없어 진동으로 확인) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera.front"
         android:required="false" />
+
+    <!-- API 30+ 패키지 가시성: 런처에 노출되는 앱 목록을 조회/실행하기 위함 (자주 쓰는 앱 등록) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"
