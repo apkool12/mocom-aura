@@ -15,6 +15,7 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import com.eunsik.aura.domain.model.FingerPoint
 import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
+import com.eunsik.aura.domain.model.Landmark3
 import com.eunsik.aura.domain.model.PerformanceState
 import com.eunsik.aura.domain.model.VisionInputMode
 import java.nio.ByteBuffer
@@ -224,9 +225,22 @@ class MediaPipeHandLandmarkSource(
             val x = if (mirrorHorizontal) 1f - p.x() else p.x()
             points.add(FingerPoint(x.coerceIn(0f, 1f), p.y().coerceIn(0f, 1f)))
         }
+        // world landmarks(미터, hand-center 원점)는 자세 불변 기하용. 미러/회전 보정 불필요(거리는 미러 불변).
+        val world = result.worldLandmarks().firstOrNull()
+        val worldPoints = if (world != null && world.size >= HandLandmarkTopology.LANDMARK_COUNT) {
+            ArrayList<Landmark3>(HandLandmarkTopology.LANDMARK_COUNT).apply {
+                for (i in 0 until HandLandmarkTopology.LANDMARK_COUNT) {
+                    val p = world[i]
+                    add(Landmark3(p.x(), p.y(), p.z()))
+                }
+            }
+        } else {
+            emptyList()
+        }
         return HandLandmarks(
             indexFingerTip = points[8],
             points = points,
+            worldPoints = worldPoints,
             sourceRotationDegrees = rotationDegrees,
             isHandDetected = true,
             logicalWidth = pendingLogicalWidth,
