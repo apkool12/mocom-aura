@@ -106,14 +106,14 @@ class ProcessHandLandmarksUseCaseTest {
         val res2 = useCase.execute(handNormal, now + 133L) // scroll released here
         assertFalse(res2.isPinchActive)
 
-        // 3. tap pinch starts after the 1s post-scroll cooldown (lastScrollActive≈now+100 → >now+1100)
-        val res3 = useCase.execute(handTapPinched, now + 1200L)
+        // 3. tap pinch starts after the 1.2s post-scroll cooldown (last intent≈now+100 → >now+1300)
+        val res3 = useCase.execute(handTapPinched, now + 1400L)
         assertTrue(res3.isFingerCurled) // not suppressed
 
         // 4. tap pinch released after 3 stable open frames
-        useCase.execute(handNormal, now + 1300L)
-        useCase.execute(handNormal, now + 1333L)
-        val res4 = useCase.execute(handNormal, now + 1366L)
+        useCase.execute(handNormal, now + 1500L)
+        useCase.execute(handNormal, now + 1533L)
+        val res4 = useCase.execute(handNormal, now + 1566L)
         assertTrue(res4.isClickTriggered) // triggered successfully!
     }
 
@@ -160,6 +160,54 @@ class ProcessHandLandmarksUseCaseTest {
         useCase.execute(handNormal, now + 193L)
         val res = useCase.execute(handNormal, now + 226L)
         assertTrue("중지가 검지 옆에 있어도 클릭이 발동해야 한다", res.isClickTriggered)
+    }
+
+    @Test
+    fun `scroll pinch does not advance macro hold`() {
+        val now = 1000L
+        val uc = ProcessHandLandmarksUseCase()
+        val armed = setOf(com.eunsik.aura.domain.macro.MacroTriggerGesture.V_SIGN)
+        val scrollPinch = makeHand(scrollPinched = true, tapPinched = false)
+        // 스크롤 핀치를 길게 유지해도 V 매크로는 발동하면 안 됨
+        var fired = false
+        var t = now
+        repeat(40) {
+            val r = uc.execute(scrollPinch, t, armed)
+            if (r.triggerJustFired) fired = true
+            t += 33L
+        }
+        assertFalse("스크롤 핀치 중 매크로가 발동하면 안 된다", fired)
+    }
+
+    @Test
+    fun `macro hold suppresses tap and scroll output`() {
+        val now = 1000L
+        val uc = ProcessHandLandmarksUseCase()
+        val armed = setOf(com.eunsik.aura.domain.macro.MacroTriggerGesture.V_SIGN)
+        val vHand = makeVHand()
+        var t = now
+        var sawSuppressed = false
+        repeat(30) {
+            val r = uc.execute(vHand, t, armed)
+            if (r.activeTriggerGesture != com.eunsik.aura.domain.macro.MacroTriggerGesture.NONE) {
+                assertFalse(r.isScrollActive)
+                assertFalse(r.isClickTriggered)
+                sawSuppressed = true
+            }
+            t += 33L
+        }
+        assertTrue("V 홀드 동안 출력 억제가 관측되어야 한다", sawSuppressed)
+    }
+
+    /** 검지+중지를 곧게 펴고 손끝을 충분히 벌린 V 손(스크롤로 안 잡힘). */
+    private fun makeVHand(): HandLandmarks {
+        val p = MutableList(21) { FingerPoint(0.5f, 0.5f) }
+        p[0] = FingerPoint(0.5f, 0.85f)
+        p[5] = FingerPoint(0.45f, 0.62f); p[6] = FingerPoint(0.43f, 0.5f); p[7] = FingerPoint(0.41f, 0.4f); p[8] = FingerPoint(0.39f, 0.30f)
+        p[9] = FingerPoint(0.55f, 0.62f); p[10] = FingerPoint(0.58f, 0.5f); p[11] = FingerPoint(0.60f, 0.4f); p[12] = FingerPoint(0.62f, 0.30f)
+        p[13] = FingerPoint(0.6f, 0.62f); p[14] = FingerPoint(0.6f, 0.56f); p[15] = FingerPoint(0.6f, 0.6f); p[16] = FingerPoint(0.6f, 0.63f)
+        p[17] = FingerPoint(0.66f, 0.62f); p[18] = FingerPoint(0.66f, 0.57f); p[19] = FingerPoint(0.66f, 0.6f); p[20] = FingerPoint(0.66f, 0.63f)
+        return HandLandmarks(indexFingerTip = p[8], points = p, isHandDetected = true, logicalWidth = 100, logicalHeight = 100)
     }
 
     /** 엄지+검지 핀치(클릭) + 중지를 검지 바로 옆에 붙인 손. */

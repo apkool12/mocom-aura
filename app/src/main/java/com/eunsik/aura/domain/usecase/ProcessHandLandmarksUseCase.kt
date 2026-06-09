@@ -1,9 +1,13 @@
 package com.eunsik.aura.domain.usecase
 
 import com.eunsik.aura.domain.filter.LowPassFilter2D
+import com.eunsik.aura.domain.geometry.HandGeometry
 import com.eunsik.aura.domain.gesture.GestureStateMachine
+import com.eunsik.aura.domain.gesture.MacroGestureDetector
+import com.eunsik.aura.domain.gesture.MacroGestureHold
 import com.eunsik.aura.domain.gesture.PinchScrollGestureDetector
 import com.eunsik.aura.domain.gesture.ThumbIndexPinchTapDetector
+import com.eunsik.aura.domain.macro.MacroTriggerGesture
 import com.eunsik.aura.domain.model.FingerPoint
 import com.eunsik.aura.domain.model.HandLandmarkTopology
 import com.eunsik.aura.domain.model.HandLandmarks
@@ -26,7 +30,17 @@ data class TrackingDecision(
     /** 이 프레임에 스크롤이 중앙 복귀로 재무장(초기화)됐는지 */
     val scrollRearmed: Boolean = false,
     /** 이 프레임의 사람이 읽을 수 있는 이벤트 메시지(디버그/안내용). 없으면 null */
-    val debugEvent: String? = null
+    val debugEvent: String? = null,
+    /** 유지 중으로 인정되는 매크로 트리거 제스처(없으면 NONE) */
+    val activeTriggerGesture: MacroTriggerGesture = MacroTriggerGesture.NONE,
+    /** 매크로 트리거 유지 진행도 0~1 */
+    val triggerProgress: Float = 0f,
+    /** 이 프레임에 매크로 트리거가 발동했는지(원샷) */
+    val triggerJustFired: Boolean = false,
+    /** 매크로 홀드 활성으로 일반 입력(커서/탭/스크롤 주입)을 억제해야 하는지 */
+    val suppressNormalInput: Boolean = false,
+    /** 손모양 디버그 문자열(showGestureDebug 시 표시). 없으면 null */
+    val poseDebug: String? = null
 )
 
 /**
@@ -48,16 +62,22 @@ class ProcessHandLandmarksUseCase(
         flingSpeed = 0.040f
     ),
     private val stateMachine: GestureStateMachine = GestureStateMachine(),
-    private val cursorFilter: LowPassFilter2D = LowPassFilter2D()
+    private val cursorFilter: LowPassFilter2D = LowPassFilter2D(),
+    private val macroDetector: MacroGestureDetector = MacroGestureDetector(),
+    private val macroHold: MacroGestureHold = MacroGestureHold()
 ) {
     // 핀치(스크롤) 진입 시점 커서 좌표 — 스크롤 핀치 동안 고정(필터는 갱신하지 않음)
     private var frozenCursorX = 0.5f
     private var frozenCursorY = 0.5f
     private var wasScrollPinched = false
-    private var lastScrollActiveMs = 0L
+    private var lastScrollIntentMs = Long.MIN_VALUE / 2
     private var cursorInitialized = false
 
-    fun execute(landmarks: HandLandmarks, nowMs: Long): TrackingDecision {
+    fun execute(
+        landmarks: HandLandmarks,
+        nowMs: Long,
+        armedTriggers: Set<MacroTriggerGesture> = emptySet()
+    ): TrackingDecision {
         val hasFullPoints = landmarks.points.size >= HandLandmarkTopology.LANDMARK_COUNT
         val displayPoints = if (hasFullPoints) {
             landmarks.points.map { rawPointToDisplayPoint(it, landmarks.sourceRotationDegrees) }
@@ -65,33 +85,36 @@ class ProcessHandLandmarksUseCase(
             emptyList()
         }
 
+        // 손 "모양" 판정용 자세 불변 기하(프레임당 1회). worldPoints 있으면 3D, 없으면 2D 폴백.
+        // 거리·곧음은 미러/회전 불변이므로 raw landmarks 기준으로 계산해 모든 디텍터가 공유한다.
+        val geometry = if (hasFullPoints) HandGeometry.of(landmarks) else null
+
         // ── 스크롤 감지 우선 (검지+중지 핀치) ───────────────────────────────
         // 스크롤을 먼저 평가한다. 스크롤 detector는 엄지+검지가 붙은 "탭 자세"를
         // thumb-index veto로 자동 배제하므로, 진짜 탭일 때는 스크롤이 잡히지 않아 충돌이 없다.
         val scrollResult = if (hasFullPoints) {
-            scrollDetector.process(displayPoints, landmarks.logicalWidth, landmarks.logicalHeight)
+            scrollDetector.process(displayPoints, landmarks.logicalWidth, landmarks.logicalHeight, geometry)
         } else {
             scrollDetector.reset()
             PinchScrollGestureDetector.ScrollResult(isPinched = false, isScrolling = false)
         }
 
-        if (scrollResult.isPinched) {
-            lastScrollActiveMs = nowMs
-        }
-
         // ── 탭 감지 (엄지+검지 핀치) ─────────────────────────────────────────
-        // 스크롤 핀치가 진행 중이거나(현재/직전 프레임), 스크롤 직후 쿨다운 동안에는 탭을 억제한다.
+        // 스크롤 핀치가 진행 중이거나(현재/직전 프레임), 스크롤 의도 직후 쿨다운 동안에는 탭을 억제한다.
         // 추가로, 검지+중지가 붙어 있으면(스크롤 의도 자세) thumb-index veto로 스크롤이 잡히지 않더라도
         // 탭을 무조건 금지하여 "스크롤 모드에서 클릭이 새는" 오작동을 강하게 차단한다.
         // 검지+중지가 붙어도, 엄지가 검지에 붙어 있으면(=클릭 자세) veto하지 않는다.
         // 많은 사용자가 엄지-검지 핀치 시 중지를 검지 옆에 붙이는데, 이때 클릭이 억제되면 안 된다.
         val indexMiddleClose = indexMiddleNormDist(landmarks) < INDEX_MIDDLE_TAP_VETO &&
             thumbIndexNormDist(landmarks) > THUMB_AWAY_FROM_INDEX
+        if (scrollResult.isPinched || scrollResult.isScrolling || indexMiddleClose) {
+            lastScrollIntentMs = nowMs
+        }
         val suppressTap = scrollResult.isPinched || wasScrollPinched ||
-            (nowMs - lastScrollActiveMs) < SCROLL_TO_TAP_COOLDOWN_MS ||
+            (nowMs - lastScrollIntentMs) < SCROLL_TO_TAP_COOLDOWN_MS ||
             indexMiddleClose
         val tapResult = if (hasFullPoints && !suppressTap) {
-            tapDetector.process(landmarks.points, nowMs, landmarks.logicalWidth, landmarks.logicalHeight)
+            tapDetector.process(landmarks.points, nowMs, landmarks.logicalWidth, landmarks.logicalHeight, geometry)
         } else {
             tapDetector.reset()
             ThumbIndexPinchTapDetector.PinchTapResult(
@@ -127,41 +150,73 @@ class ProcessHandLandmarksUseCase(
         val cursorX = finalCursor.x
         val cursorY = finalCursor.y
 
-        // ── 상태머신 전이 ─────────────────────────────────────────────────────
         val clickTriggered = tapResult.isTapTriggered &&
             !scrollResult.isPinched && !scrollResult.isScrolling && !indexMiddleClose
 
+        // ── 매크로 손모양 감지 + 홀드 (단일 중재점) ──────────────────────────
+        val rawGesture = if (hasFullPoints) {
+            macroDetector.detect(landmarks.points, landmarks.logicalWidth, landmarks.logicalHeight, landmarks.worldPoints)
+        } else {
+            macroDetector.reset()
+            MacroTriggerGesture.NONE
+        }
+        val poseDebug = if (hasFullPoints) "손 모양: ${macroDetector.lastDebug()}" else null
+
+        // 스크롤 핀치 활성 중에는 매크로 홀드를 진행시키지 않는다(검지+중지 자세 공유 충돌 방지).
+        // 바인딩된(armed) 트리거만 홀드 대상 — 미바인딩 손모양으로 제어가 마비되지 않게.
+        val gestureForHold = if (
+            !scrollResult.isPinched && !scrollResult.isScrolling &&
+            armedTriggers.contains(rawGesture)
+        ) {
+            rawGesture
+        } else {
+            MacroTriggerGesture.NONE
+        }
+        val holdState = macroHold.update(gestureForHold, nowMs)
+        val macroActive = holdState.activeGesture != MacroTriggerGesture.NONE
+
+        // ── 시간적 상호 veto: 매크로 홀드 활성 중 tap/scroll/click 출력 억제 ──
+        val effClickTriggered = clickTriggered && !macroActive
+        val effScrollActive = scrollResult.isScrolling && !macroActive
+        val effPinchActive = scrollResult.isPinched && !macroActive
+
+        // ── 상태머신 전이 ─────────────────────────────────────────────────────
         val state = stateMachine.transition(
             handDetected   = landmarks.isHandDetected,
-            gestureActive  = tapResult.isPinched,      // 엄지+검지 핀치 진행 중
-            clickTriggered = clickTriggered,
-            scrollActive   = scrollResult.isScrolling
+            gestureActive  = tapResult.isPinched && !macroActive,   // 엄지+검지 핀치 진행 중
+            clickTriggered = effClickTriggered,
+            scrollActive   = effScrollActive
         )
 
         // ── 디버그 이벤트 메시지 (어디로 움직여 어느 방향 스크롤됐는지 / 클릭 조건 / 초기화) ──
         val debugEvent = when {
-            scrollResult.isScrolling -> {
+            effScrollActive -> {
                 val dir = scrollDirectionLabel(scrollResult.velocityX, scrollResult.velocityY)
                 val move = movementLabel(scrollResult.dispX, scrollResult.dispY)
                 "스크롤 $dir · 손 %s · 속도 %.2f".format(move, scrollResult.speed)
             }
-            scrollResult.justRearmed -> "↺ 초기화됨 — 이제 다시 스크롤 가능"
-            clickTriggered -> "클릭! (엄지+검지 핀치 해제)"
+            scrollResult.justRearmed && !macroActive -> "↺ 초기화됨 — 이제 다시 스크롤 가능"
+            effClickTriggered -> "클릭! (엄지+검지 핀치 해제)"
             else -> null
         }
 
         return TrackingDecision(
             recognitionState = state,
-            isFingerCurled   = tapResult.isPinched,    // CLICK_READY 시각 표시용
-            isClickTriggered = clickTriggered,
+            isFingerCurled   = tapResult.isPinched && !macroActive,   // CLICK_READY 시각 표시용
+            isClickTriggered = effClickTriggered,
             cursorX          = cursorX,
             cursorY          = cursorY,
-            isScrollActive   = scrollResult.isScrolling,
-            isPinchActive    = scrollResult.isPinched,
-            scrollVelocityX  = scrollResult.velocityX,
-            scrollVelocityY  = scrollResult.velocityY,
-            scrollRearmed    = scrollResult.justRearmed,
-            debugEvent       = debugEvent
+            isScrollActive   = effScrollActive,
+            isPinchActive    = effPinchActive,
+            scrollVelocityX  = if (effScrollActive) scrollResult.velocityX else 0f,
+            scrollVelocityY  = if (effScrollActive) scrollResult.velocityY else 0f,
+            scrollRearmed    = scrollResult.justRearmed && !macroActive,
+            debugEvent       = debugEvent,
+            activeTriggerGesture = holdState.activeGesture,
+            triggerProgress  = holdState.progress,
+            triggerJustFired = holdState.justFired,
+            suppressNormalInput = macroActive,
+            poseDebug        = poseDebug
         )
     }
 
@@ -272,9 +327,9 @@ class ProcessHandLandmarksUseCase(
     }
 
     private companion object {
-        // 스크롤 직후 짧게 탭을 금지하여 스크롤 마무리 동작의 클릭 누설을 막는다.
-        // (핀치 중 누설은 검지-중지 veto가 담당하므로, 여기선 릴리즈 전이만 덮는 500ms로 충분.)
-        const val SCROLL_TO_TAP_COOLDOWN_MS = 500L
+        // 스크롤 직후 탭을 금지하여 스크롤 마무리 동작의 엄지+검지 접촉 누설을 막는다.
+        // 실사용에서는 손을 되돌리고 펴는 시간이 500ms를 넘는 경우가 잦아 1.2초로 래치한다.
+        const val SCROLL_TO_TAP_COOLDOWN_MS = 1200L
         const val STATIONARY_DEADZONE = 0.025f
         /**
          * 검지+중지 "끝"이 이 정규화 거리 이내로 **붙어 있을 때만** 스크롤 의도로 보고 탭을 금지.
