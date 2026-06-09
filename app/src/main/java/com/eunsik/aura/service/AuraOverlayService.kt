@@ -23,12 +23,10 @@ import com.eunsik.aura.data.touch.AccessibilityTouchInjector
 import com.eunsik.aura.domain.airtouch.AirTouchEngine
 import com.eunsik.aura.domain.airtouch.AirTouchProfile
 import com.eunsik.aura.domain.config.AnalysisConfig
-import com.eunsik.aura.domain.gesture.MacroGestureDetector
 import com.eunsik.aura.domain.gesture.PinchScrollDispatchAccumulator
 import com.eunsik.aura.domain.macro.AuraMacro
 import com.eunsik.aura.domain.macro.AuraMacroJson
 import com.eunsik.aura.domain.macro.MacroActionType
-import com.eunsik.aura.domain.macro.MacroTriggerGesture
 import kotlinx.coroutines.delay
 import com.eunsik.aura.domain.model.CursorTuningPreset
 import com.eunsik.aura.domain.model.FingerPoint
@@ -80,8 +78,6 @@ class AuraOverlayService : Service(), LifecycleOwner {
     // 가시성 보장을 위해 @Volatile로 둔다(없으면 매크로가 빈 것으로 보여 트리거가 영영 안 됨).
     private lateinit var macroActionExecutor: MacroActionExecutor
     private lateinit var haptics: com.eunsik.aura.data.haptics.Haptics
-    private val macroGestureDetector = MacroGestureDetector()
-    private val macroGestureHold = com.eunsik.aura.domain.gesture.MacroGestureHold()
     @Volatile
     private var currentMacros: List<AuraMacro> = emptyList()
     @Volatile
@@ -217,8 +213,7 @@ class AuraOverlayService : Service(), LifecycleOwner {
     private fun processLandmarks(landmarks: HandLandmarks?) {
         if (landmarks == null || !landmarks.isHandDetected) {
             scrollDispatchAccumulator.reset()
-            macroGestureHold.reset()
-            macroGestureDetector.reset()
+            airTouchEngine.resetGestureState()
             cursorView.updateCursor(
                 x = 0.5f,
                 y = 0.5f,
@@ -232,13 +227,18 @@ class AuraOverlayService : Service(), LifecycleOwner {
         }
 
         val now = System.currentTimeMillis()
-        val frame = airTouchEngine.process(landmarks, now)
+        // 자주 쓰는 앱 화이트리스트 게이팅: 등록되지 않은 앱에서는 제어를 비활성화한다.
+        val controlAllowed = isControlAllowed()
+        // 바인딩된 매크로 트리거만 무장 — 제어 비허용/매크로 재생 중에는 손모양 트리거를 막는다.
+        val armedTriggers = if (controlAllowed && !macroPlaying) {
+            currentMacros.map { it.triggerGesture }.toSet()
+        } else {
+            emptySet()
+        }
+        val frame = airTouchEngine.process(landmarks, now, armedTriggers)
         val decision = frame.decision
         val calibratedX = frame.calibratedCursorPoint.x
         val calibratedY = frame.calibratedCursorPoint.y
-
-        // 자주 쓰는 앱 화이트리스트 게이팅: 등록되지 않은 앱에서는 제어를 비활성화한다.
-        val controlAllowed = isControlAllowed()
 
         cursorView.updateCursor(
             x = calibratedX,
@@ -259,8 +259,15 @@ class AuraOverlayService : Service(), LifecycleOwner {
         // 매크로 재생 중에는 일반 입력 주입을 멈춘다(탭 시퀀스 충돌 방지).
         if (macroPlaying) return
 
-        // 매크로 트리거 제스처(V/약속/엄지척) 검사 — 외부 앱에서도 손 모양으로 매크로 실행
-        if (detectAndRunMacro(landmarks, now)) return
+        // 매크로 트리거 제스처(V/약속/엄지척) — UseCase가 중재한 결과 소비. 외부 앱에서도 손모양으로 실행.
+        if (decision.triggerJustFired) {
+            currentMacros.firstOrNull { it.triggerGesture == decision.activeTriggerGesture }?.let { runMacro(it) }
+        }
+        // 매크로 손모양 유지 중에는 일반 입력(커서/탭/스크롤)을 억제한다(기존 detectAndRunMacro 역할).
+        if (decision.suppressNormalInput) {
+            scrollDispatchAccumulator.reset()
+            return
+        }
 
         // 디버그/안내 토스트: 디버그 표시가 켜졌을 때만(상용 기본 OFF).
         if (currentSettings.showGestureDebug) {
@@ -294,27 +301,6 @@ class AuraOverlayService : Service(), LifecycleOwner {
         }
     }
 
-    /**
-     * 매크로 트리거 제스처를 검사하고, 일정 시간 유지되면 매칭 매크로를 실행한다.
-     * @return 제스처가 형성/유지 중이어서 일반 입력 주입을 억제해야 하면 true
-     */
-    private fun detectAndRunMacro(landmarks: HandLandmarks, now: Long): Boolean {
-        if (currentMacros.isEmpty()) return false
-        val rawGesture = macroGestureDetector.detect(
-            landmarks.points, landmarks.logicalWidth, landmarks.logicalHeight
-        )
-        // 바인딩된 매크로가 없는 손 모양은 유지 타이머에 넣지 않는다(우발적 손모양으로 제어 마비 방지).
-        val gesture = if (currentMacros.any { it.triggerGesture == rawGesture }) rawGesture
-        else MacroTriggerGesture.NONE
-
-        // 깜빡임 내성 유지 타이머: 순간적 NONE/흔들림에도 끊기지 않고 600ms를 채우면 1회 발동.
-        val state = macroGestureHold.update(gesture, now)
-        if (state.justFired) {
-            currentMacros.firstOrNull { it.triggerGesture == state.activeGesture }?.let { runMacro(it) }
-        }
-        // 제스처가 유지되는 동안은 일반 입력(커서/탭/스크롤)을 억제한다.
-        return state.activeGesture != MacroTriggerGesture.NONE
-    }
 
     private fun runMacro(macro: AuraMacro) {
         haptics.macro()

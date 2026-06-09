@@ -5,10 +5,19 @@ data class FingerPoint(
     val y: Float
 )
 
+/** MediaPipe world landmark: hand-center 원점, 미터 단위 3D 좌표. 자세 불변 기하 계산용. */
+data class Landmark3(
+    val x: Float,
+    val y: Float,
+    val z: Float
+)
+
 data class HandLandmarks(
     val indexFingerTip: FingerPoint,
     /** MediaPipe 21-point hand landmark order. Empty when a fallback source cannot provide joints. */
     val points: List<FingerPoint> = emptyList(),
+    /** MediaPipe world landmarks (3D, 미터). 비어 있으면 2D 폴백. */
+    val worldPoints: List<Landmark3> = emptyList(),
     val sourceRotationDegrees: Int = 0,
     val isHandDetected: Boolean = true,
     val logicalWidth: Int = 0,

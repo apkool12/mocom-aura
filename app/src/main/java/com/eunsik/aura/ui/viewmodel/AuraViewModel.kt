@@ -187,9 +187,6 @@ class AuraViewModel(
     private var savePerfThresholdJob: Job? = null
     private var perfPresetCooldownJob: Job? = null
     private var macroPlaybackJob: Job? = null
-    private val macroGestureDetector = com.eunsik.aura.domain.gesture.MacroGestureDetector()
-    // 깜빡임 내성 유지 타이머 (600ms 유지 + 250ms 유예)
-    private val macroGestureHold = com.eunsik.aura.domain.gesture.MacroGestureHold()
     private val macroRecordingBuffer = mutableListOf<MacroTap>()
     private val centerCalibrationSamples = mutableListOf<FingerPoint>()
     private val edgeCalibrationSamples = mutableListOf<FingerPoint>()
@@ -613,8 +610,7 @@ class AuraViewModel(
 
     fun playMacro(id: String) {
         val macro = _uiState.value.macros.find { it.id == id } ?: return
-        macroGestureHold.reset()
-        macroGestureDetector.reset()
+        airTouchEngine.resetGestureState()
         _uiState.update {
             it.copy(
                 activeTriggerGesture = com.eunsik.aura.domain.macro.MacroTriggerGesture.NONE,
@@ -1179,8 +1175,7 @@ class AuraViewModel(
     private fun updateWithLandmarks(landmarks: HandLandmarks?) {
         if (macroPlaybackJob?.isActive == true) return
         if (landmarks == null || !landmarks.isHandDetected) {
-            macroGestureHold.reset()
-            macroGestureDetector.reset()
+            airTouchEngine.resetGestureState()
             _uiState.update {
                 it.copy(
                     activeTriggerGesture = com.eunsik.aura.domain.macro.MacroTriggerGesture.NONE,
@@ -1225,33 +1220,27 @@ class AuraViewModel(
         sessionTrackedFrames++
 
         val now = System.currentTimeMillis()
-        val frame = airTouchEngine.process(landmarks, now)
+        // 바인딩된 매크로 트리거만 무장(armed) — 미바인딩 손모양으로 제어가 마비되지 않게.
+        // 캘리브레이션/매크로 녹화 중에는 무장 해제하여 손모양 트리거를 막는다.
+        val armedTriggers = if (!_uiState.value.isCalibrating && !_uiState.value.isMacroRecording) {
+            _uiState.value.macros.map { it.triggerGesture }.toSet()
+        } else {
+            emptySet()
+        }
+        val frame = airTouchEngine.process(landmarks, now, armedTriggers)
         val decision = frame.decision
 
-        // ── 매크로 제스처 트리거 검사 ──
-        var macroGestureDebug: String? = null
-        if (!_uiState.value.isCalibrating && !_uiState.value.isMacroRecording) {
-            val gesture = macroGestureDetector.detect(
-                points = landmarks.points,
-                logicalWidth = landmarks.logicalWidth,
-                logicalHeight = landmarks.logicalHeight
+        // ── 매크로 제스처 트리거 (UseCase가 중재한 결과를 소비) ──
+        val macroGestureDebug: String? = if (_uiState.value.showGestureDebug) decision.poseDebug else null
+        _uiState.update {
+            it.copy(
+                activeTriggerGesture = decision.activeTriggerGesture,
+                gestureTriggerProgress = decision.triggerProgress
             )
-            // 손가락 펴짐 상태 + 판정 결과를 디버그로 노출(디버그 표시가 켜졌을 때만).
-            if (_uiState.value.showGestureDebug) {
-                macroGestureDebug = "손 모양: ${macroGestureDetector.lastDebug()}"
-            }
-            // 깜빡임 내성 유지 타이머: 순간적 NONE/흔들림에도 유지가 끊기지 않고 600ms를 채우면 1회 발동.
-            val holdState = macroGestureHold.update(gesture, now)
-            _uiState.update {
-                it.copy(
-                    activeTriggerGesture = holdState.activeGesture,
-                    gestureTriggerProgress = holdState.progress
-                )
-            }
-            if (holdState.justFired) {
-                val matchedMacro = _uiState.value.macros.find { it.triggerGesture == holdState.activeGesture }
-                if (matchedMacro != null) playMacro(matchedMacro.id)
-            }
+        }
+        if (decision.triggerJustFired) {
+            val matchedMacro = _uiState.value.macros.find { it.triggerGesture == decision.activeTriggerGesture }
+            if (matchedMacro != null) playMacro(matchedMacro.id)
         }
         if (_uiState.value.isCalibrating && _uiState.value.calibrationStage == CalibrationStage.CENTER_HOLD) {
             centerCalibrationSamples.add(FingerPoint(decision.cursorX, decision.cursorY))

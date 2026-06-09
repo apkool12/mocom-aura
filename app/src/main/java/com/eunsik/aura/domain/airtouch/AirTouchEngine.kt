@@ -93,8 +93,12 @@ class AirTouchEngine(
         return runtimeState
     }
 
-    fun process(landmarks: HandLandmarks, nowMs: Long): AirTouchFrame {
-        val decision = processUseCase.execute(landmarks, nowMs)
+    fun process(
+        landmarks: HandLandmarks,
+        nowMs: Long,
+        armedTriggers: Set<com.eunsik.aura.domain.macro.MacroTriggerGesture> = emptySet()
+    ): AirTouchFrame {
+        val decision = processUseCase.execute(landmarks, nowMs, armedTriggers)
         val corrected = applyCursorCorrection(decision.cursorX, decision.cursorY)
         val scaledX = 0.5f + (corrected.x - 0.5f) * profile.calibrationScaleX
         val scaledY = 0.5f + (corrected.y - 0.5f) * profile.calibrationScaleY
@@ -107,6 +111,11 @@ class AirTouchEngine(
             rawCursorPoint = FingerPoint(decision.cursorX, decision.cursorY),
             calibratedCursorPoint = calibrated
         )
+    }
+
+    /** 손을 놓쳤을 때 제스처(매크로 손모양) 상태를 초기화한다. */
+    fun resetGestureState() {
+        processUseCase.resetGestureState()
     }
 
     fun updatePerformance(

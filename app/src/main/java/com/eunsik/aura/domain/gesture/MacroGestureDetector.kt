@@ -1,8 +1,10 @@
 package com.eunsik.aura.domain.gesture
 
+import com.eunsik.aura.domain.geometry.HandGeometry
 import com.eunsik.aura.domain.model.FingerPoint
+import com.eunsik.aura.domain.model.HandLandmarks
+import com.eunsik.aura.domain.model.Landmark3
 import com.eunsik.aura.domain.macro.MacroTriggerGesture
-import kotlin.math.hypot
 
 /**
  * 손 모양(V / 약속 / 엄지척)을 인식해 매크로 트리거를 판정한다.
@@ -31,32 +33,30 @@ class MacroGestureDetector {
     fun detect(
         points: List<FingerPoint>,
         logicalWidth: Int = 0,
-        logicalHeight: Int = 0
+        logicalHeight: Int = 0,
+        worldPoints: List<Landmark3> = emptyList()
     ): MacroTriggerGesture {
         if (points.size < 21) {
             debug = "손 인식 대기"
             return MacroTriggerGesture.NONE
         }
 
-        val scaleX = if (logicalWidth > 0) logicalWidth.toFloat() else 1f
-        val scaleY = if (logicalHeight > 0) logicalHeight.toFloat() else 1f
+        // 손모양 곧음·손끝 간격은 자세 불변(3D) HandGeometry로. worldPoints 없으면 2D 폴백.
+        val g = HandGeometry.of(
+            HandLandmarks(
+                indexFingerTip = points[8],
+                points = points,
+                worldPoints = worldPoints,
+                logicalWidth = logicalWidth,
+                logicalHeight = logicalHeight
+            )
+        )
 
-        fun d(a: FingerPoint, b: FingerPoint): Float =
-            hypot((a.x - b.x) * scaleX, (a.y - b.y) * scaleY)
-
-        // 곧음 = 현(mcp↔tip) / 호(mcp-pip-dip-tip 경로). 비율이라 스케일·방향 불변.
-        fun straightness(i0: Int, i1: Int, i2: Int, i3: Int): Float {
-            val p0 = points[i0]; val p1 = points[i1]; val p2 = points[i2]; val p3 = points[i3]
-            val chord = d(p0, p3)
-            val arc = d(p0, p1) + d(p1, p2) + d(p2, p3)
-            return if (arc > 1e-6f) (chord / arc).coerceIn(0f, 1f) else 0f
-        }
-
-        val thumb  = straightness(1, 2, 3, 4)
-        val index  = straightness(5, 6, 7, 8)
-        val middle = straightness(9, 10, 11, 12)
-        val ring   = straightness(13, 14, 15, 16)
-        val pinky  = straightness(17, 18, 19, 20)
+        val thumb  = g.straightness(1, 2, 3, 4)
+        val index  = g.straightness(5, 6, 7, 8)
+        val middle = g.straightness(9, 10, 11, 12)
+        val ring   = g.straightness(13, 14, 15, 16)
+        val pinky  = g.straightness(17, 18, 19, 20)
 
         if (!hasInit) {
             thumbSmooth = thumb; indexSmooth = index; middleSmooth = middle
@@ -80,8 +80,11 @@ class MacroGestureDetector {
         // 절대 임계만 쓰면 약지·소지가 어중간하게 펴진 사람에게 V가 안 잡힌다.
         // "편 손가락이 굽힌 손가락보다 확실히(GAP 이상) 더 곧은가"라는 상대 비교를 함께 써서 관대하게 인식한다.
         // V_SIGN: 검지+중지 펴짐 & 약지·소지보다 확실히 곧음 (엄지 무관)
+        //         & 검지·중지 손끝이 충분히 벌어짐 → 손끝이 붙은 스크롤 핀치 자세를 배제.
+        val indexMiddleTipGap = g.normDist(8, 12)
         val isVSign = indexExtended && middleExtended &&
-            (minOf(indexSmooth, middleSmooth) - maxOf(ringSmooth, pinkySmooth)) > GAP
+            (minOf(indexSmooth, middleSmooth) - maxOf(ringSmooth, pinkySmooth)) > GAP &&
+            indexMiddleTipGap > V_MIN_TIP_GAP
         // PINKY_SIGN: 소지 펴짐 & 검지·중지·약지보다 확실히 곧음
         val isPinkySign = pinkyExtended &&
             (pinkySmooth - maxOf(indexSmooth, middleSmooth, ringSmooth)) > GAP
@@ -119,5 +122,7 @@ class MacroGestureDetector {
         const val THUMB_STRAIGHT = 0.80f
         /** 편 손가락이 굽힌 손가락보다 "확실히" 더 곧다고 볼 최소 격차. */
         const val GAP = 0.14f
+        /** V 성립 최소 검지·중지 손끝 간격(handScale 정규화). 스크롤 핀치(<~0.28)와 분리하는 밴드 상단. */
+        const val V_MIN_TIP_GAP = 0.45f
     }
 }
