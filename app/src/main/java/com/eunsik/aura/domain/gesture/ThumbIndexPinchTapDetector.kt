@@ -1,7 +1,8 @@
 package com.eunsik.aura.domain.gesture
 
+import com.eunsik.aura.domain.geometry.HandGeometry
 import com.eunsik.aura.domain.model.FingerPoint
-import kotlin.math.hypot
+import com.eunsik.aura.domain.model.HandLandmarks
 
 /**
  * 엄지(4) + 검지(8) 핀치로 탭을 감지한다.
@@ -40,36 +41,38 @@ class ThumbIndexPinchTapDetector(
         val cursorPoint: FingerPoint   // 항상 실시간 검지 끝 좌표를 반환하여 정지 기능 방지
     )
 
-    fun process(points: List<FingerPoint>, nowMs: Long, logicalWidth: Int = 0, logicalHeight: Int = 0): PinchTapResult {
+    fun process(
+        points: List<FingerPoint>,
+        nowMs: Long,
+        logicalWidth: Int = 0,
+        logicalHeight: Int = 0,
+        geometry: HandGeometry? = null
+    ): PinchTapResult {
         if (points.size < 21) {
             return PinchTapResult(isPinched = false, isTapTriggered = false, cursorPoint = FingerPoint(0.5f, 0.5f))
         }
 
-        val wrist     = points[0]
-        val indexMcp  = points[5]
-        val indexDip  = points[7]
-        val thumbTip  = points[4]
-        val thumbIp   = points[3]
-        val indexTip  = points[8]
+        val thumbTip  = points[THUMB_TIP]
+        val indexTip  = points[INDEX_TIP]
         if (!isPointUsable(thumbTip) || !isPointUsable(indexTip)) {
             reset()
             return PinchTapResult(isPinched = false, isTapTriggered = false, cursorPoint = indexTip)
         }
 
-        val scaleX = if (logicalWidth > 0) logicalWidth.toFloat() else 1f
-        val scaleY = if (logicalHeight > 0) logicalHeight.toFloat() else 1f
-        val minHandSize = if (logicalWidth > 0 && logicalHeight > 0) 10f else 0.05f
-
-        val dxWristMcp = (indexMcp.x - wrist.x) * scaleX
-        val dyWristMcp = (indexMcp.y - wrist.y) * scaleY
-        val handSize = hypot(dxWristMcp, dyWristMcp).coerceAtLeast(minHandSize)
-
-        val tipNormDist = distancePx(thumbTip, indexTip, scaleX, scaleY) / handSize
+        val g = geometry ?: HandGeometry.of(
+            HandLandmarks(
+                indexFingerTip = indexTip,
+                points = points,
+                logicalWidth = logicalWidth,
+                logicalHeight = logicalHeight
+            )
+        )
+        val tipNormDist = g.normDist(THUMB_TIP, INDEX_TIP)
         val contactNormDist = minOf(
-            pointToSegmentDistancePx(thumbTip, indexDip, indexTip, scaleX, scaleY),
-            pointToSegmentDistancePx(indexTip, thumbIp, thumbTip, scaleX, scaleY),
-            segmentDistancePx(thumbIp, thumbTip, indexDip, indexTip, scaleX, scaleY)
-        ) / handSize
+            g.normPointToSegment(THUMB_TIP, INDEX_DIP, INDEX_TIP),
+            g.normPointToSegment(INDEX_TIP, THUMB_IP, THUMB_TIP),
+            g.normSegmentToSegment(THUMB_IP, THUMB_TIP, INDEX_DIP, INDEX_TIP)
+        )
 
         updateOpenDistanceBaseline(tipNormDist)
 
@@ -147,48 +150,8 @@ class ThumbIndexPinchTapDetector(
         }.coerceIn(0.45f, 1.35f)
     }
 
-    private fun distancePx(a: FingerPoint, b: FingerPoint, scaleX: Float, scaleY: Float): Float =
-        hypot((a.x - b.x) * scaleX, (a.y - b.y) * scaleY)
-
     private fun isPointUsable(point: FingerPoint): Boolean =
         point.x in VISIBLE_MIN..VISIBLE_MAX && point.y in VISIBLE_MIN..VISIBLE_MAX
-
-    private fun pointToSegmentDistancePx(
-        point: FingerPoint,
-        segA: FingerPoint,
-        segB: FingerPoint,
-        scaleX: Float,
-        scaleY: Float
-    ): Float {
-        val px = point.x * scaleX
-        val py = point.y * scaleY
-        val ax = segA.x * scaleX
-        val ay = segA.y * scaleY
-        val bx = segB.x * scaleX
-        val by = segB.y * scaleY
-        val vx = bx - ax
-        val vy = by - ay
-        val lenSq = vx * vx + vy * vy
-        if (lenSq <= 0.0001f) return hypot(px - ax, py - ay)
-        val t = (((px - ax) * vx + (py - ay) * vy) / lenSq).coerceIn(0f, 1f)
-        val cx = ax + vx * t
-        val cy = ay + vy * t
-        return hypot(px - cx, py - cy)
-    }
-
-    private fun segmentDistancePx(
-        a1: FingerPoint,
-        a2: FingerPoint,
-        b1: FingerPoint,
-        b2: FingerPoint,
-        scaleX: Float,
-        scaleY: Float
-    ): Float = minOf(
-        pointToSegmentDistancePx(a1, b1, b2, scaleX, scaleY),
-        pointToSegmentDistancePx(a2, b1, b2, scaleX, scaleY),
-        pointToSegmentDistancePx(b1, a1, a2, scaleX, scaleY),
-        pointToSegmentDistancePx(b2, a1, a2, scaleX, scaleY)
-    )
 
     private fun adaptivePinchThreshold(): Float {
         val open = openDistanceEma ?: return pinchThreshold
@@ -202,6 +165,10 @@ class ThumbIndexPinchTapDetector(
     }
 
     private companion object {
+        const val THUMB_IP = 3
+        const val THUMB_TIP = 4
+        const val INDEX_DIP = 7
+        const val INDEX_TIP = 8
         const val RELEASE_CONFIRM_FRAMES = 3
         const val CONTACT_ENTER_THRESHOLD = 0.24f
         const val CONTACT_RELEASE_THRESHOLD = 0.34f
