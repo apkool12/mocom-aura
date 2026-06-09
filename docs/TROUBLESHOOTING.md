@@ -1784,3 +1784,38 @@
   2. **`UnsafeOptInUsageError` (CameraPreviewController)**: Camera2 실험 API(`Camera2Interop.Extender`) 사용 함수에 `@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])` 적용(호출자에 전파하지 않고 내부 소비). kotlin.OptIn이 아닌 androidx OptIn이어야 lint 체크를 만족.
 - **검증**: `:app:lintDebug` 통과(에러 0), JVM 56개 전수 그린, `assembleDebug` 성공.
 - **회귀 방지**: 동적 receiver는 항상 `ContextCompat.registerReceiver` 사용. androidx 실험 API는 `androidx.annotation.OptIn(markerClass=...)`로 opt-in.
+
+---
+
+## TS-20260609-001 — 손을 옆으로 눕히거나 기울이면 인식 실패(정면에서만 동작) + V 제스처가 스크롤과 겹침
+
+- **ID**: TS-20260609-001
+- **증상**
+  - 손을 옆으로 눕히거나(인-플레인 회전), 손바닥을 앞뒤로 기울이거나(out-of-plane / foreshortening), 폰을 기울이거나, 손이 화면 중앙을 벗어나면 클릭/스크롤 인식이 급격히 저하 — "정면으로 볼 때만 잘 됨".
+  - V 매크로 제스처(검지+중지 펴서 벌림)가 검지+중지 스크롤(붙임+던지기)과 전이 구간에서 겹쳐 모호하게 오발동.
+- **영향 범위**: 전 기기/모드(인앱·오버레이). 정면 외 자세 전반에서 재현. 클릭 성공률·스크롤/매크로 인식률 저하.
+- **재현 절차**
+  1. 에어 터치 활성화 후 손을 카메라 정면이 아닌 각도(좌우로 눕히거나 손바닥을 앞뒤로 기울임)로 들고 핀치/스크롤 시도 → 인식 저하.
+  2. V 매크로 바인딩 후 V를 만들며 손을 움직임 → 스크롤이 새거나 V가 안 잡힘.
+- **원인**
+  1. 제스처 기하(손 크기, 핀치 거리, 손가락 펴짐/곧음)가 전부 **2D 화면 투영 좌표**로만 계산됨. MediaPipe `worldLandmarks()`(3D 미터, hand-center) 미사용. 2D 투영은 손이 카메라와 평행한 "정면"에서만 실제 기하와 일치 → 기울임/회전 시 왜곡.
+  2. 2D 거리가 `scaleX`(폭)·`scaleY`(높이)로 비등방 보정되어 회전 시 같은 펼침도 다른 값으로 측정.
+  3. 스크롤 detector의 화면 위치 의존 엣지-마진 거부가 중앙 이탈 시 제스처를 차단.
+  4. V 매크로 감지(ViewModel/Service)와 스크롤 감지(UseCase)가 **분리 실행**되어 검지+중지 자세 공유 충돌. V에 손끝 간격 조건이 없어 근접(스크롤) 자세가 V로 샘.
+- **해결**
+  - MediaPipe `worldLandmarks()`를 `HandLandmarks.worldPoints`(3D)로 파싱.
+  - 도메인 `HandGeometry` 신설: 손모양 판정(거리/곧음/접촉/손끝 간격)을 **등방 3D metric**으로 1회 계산(worldPoints 없으면 2D 폴백 — 기존 수식과 수치 동일). 손 회전·앞뒤 기울임에 불변. 화면 이동(스크롤 플링)·커서 위치는 2D 유지.
+  - tap/scroll/macro 디텍터를 `HandGeometry` 소비로 리팩토링. 스크롤의 엣지-마진 거부 제거(중앙 이탈 대응).
+  - 매크로 감지+홀드를 `ProcessHandLandmarksUseCase`로 흡수해 **단일 중재점** 구성(ViewModel·Service 중복 제거). V↔스크롤: 손끝 간격 분리 밴드(`V_MIN_TIP_GAP=0.45`, 스크롤 핀치 `<~0.28`) + 시간적 상호 veto(매크로 홀드 중 tap/scroll 억제, 스크롤 핀치 중 매크로 홀드 정지).
+  - 핵심 파일: `domain/model/HandLandmarks.kt`(`Landmark3`/`worldPoints`), `domain/geometry/{Vec3,HandGeometry}.kt`(신규), `data/hand/MediaPipeHandLandmarkSource.kt`, `domain/gesture/{ThumbIndexPinchTapDetector,PinchScrollGestureDetector,MacroGestureDetector}.kt`, `domain/usecase/ProcessHandLandmarksUseCase.kt`, `domain/airtouch/AirTouchEngine.kt`, `ui/viewmodel/AuraViewModel.kt`, `service/AuraOverlayService.kt`.
+- **검증(정량)**
+  - 자세 스윕 테스트: yaw×pitch ∈ {0,±15,±30,±45}° 49개 조합 전부에서 V 인식 100% + 엄지·검지 핀치 인식 100% (`OrientationSweepTest`). 3D 거리는 회전 등거리라 곧음/손끝간격/핀치 거리 비율 보존.
+  - V↔스크롤 교차 오발동 0회: 스크롤 핀치 중 매크로 미발동, 매크로 홀드 중 tap/scroll 출력 억제 (`ProcessHandLandmarksUseCaseTest`).
+  - 근접(스크롤) 자세가 V로 안 잡힘 (`MacroGestureDetectorTest`).
+  - `:app:testDebugUnitTest` 67개 전수 그린, `:app:assembleDebug` 성공.
+  - p95 처리: worldLandmarks는 모델이 이미 산출 → 배열 읽기뿐, 추가 비용 무시 가능(< 35ms 목표 유지).
+- **회귀 방지**
+  - 제스처 손모양 판정은 항상 `HandGeometry`(3D 우선) 경유 — 디텍터에 원시 2D 거리 계산을 재도입하지 않는다.
+  - worldPoints degenerate(전부 0/NaN) 시 2D 폴백(가드 내장). Dummy/모델없음 경로는 2D로 무회귀.
+  - V는 손끝 간격 밴드 + 상대 곧음 격차를 동시 충족해야 성립. 새 제스처 추가 시 스크롤 핀치 밴드와 분리 유지.
+- **Go/No-Go**: 자세 스윕 테스트가 깨지거나(특정 각도 인식 실패) 실기기에서 ±30° 자세 클릭 성공률 < 90%면 `HandGeometry` 3D 경로/임계값(`V_MIN_TIP_GAP`, 핀치 임계)을 재검토. world landmark z 노이즈가 심해 오작동하면 해당 프레임 2D 폴백 강제 + EMA 평활 강화.
