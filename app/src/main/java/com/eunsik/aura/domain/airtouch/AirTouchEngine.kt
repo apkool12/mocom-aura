@@ -113,6 +113,11 @@ class AirTouchEngine(
         )
     }
 
+    /** 손을 놓쳤을 때 제스처(매크로 손모양) 상태를 초기화한다. */
+    fun resetGestureState() {
+        processUseCase.resetGestureState()
+    }
+
     fun updatePerformance(
         processEmaMs: Float,
         frameCount: Long,

@@ -220,6 +220,12 @@ class ProcessHandLandmarksUseCase(
         )
     }
 
+    /** 손을 놓쳤을 때 매크로 손모양 감지/홀드 상태를 초기화한다(stale 홀드의 재출현 오발동 방지). */
+    fun resetGestureState() {
+        macroHold.reset()
+        macroDetector.reset()
+    }
+
     private fun scrollDirectionLabel(vx: Float, vy: Float): String = when {
         kotlin.math.abs(vy) >= kotlin.math.abs(vx) && vy < 0f -> "▲위로"
         kotlin.math.abs(vy) >= kotlin.math.abs(vx) && vy > 0f -> "▼아래로"
