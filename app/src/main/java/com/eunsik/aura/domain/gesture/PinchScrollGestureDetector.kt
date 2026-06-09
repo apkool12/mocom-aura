@@ -1,6 +1,8 @@
 package com.eunsik.aura.domain.gesture
 
+import com.eunsik.aura.domain.geometry.HandGeometry
 import com.eunsik.aura.domain.model.FingerPoint
+import com.eunsik.aura.domain.model.HandLandmarks
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -67,58 +69,55 @@ class PinchScrollGestureDetector(
     /** 이번 외출(중앙을 벗어난 구간)에서 이미 플링했는지 — 복귀 전까지 추가 플링 금지 */
     private var flungThisExcursion = false
 
-    fun process(points: List<FingerPoint>, logicalWidth: Int = 0, logicalHeight: Int = 0): ScrollResult {
+    fun process(
+        points: List<FingerPoint>,
+        logicalWidth: Int = 0,
+        logicalHeight: Int = 0,
+        geometry: HandGeometry? = null
+    ): ScrollResult {
         if (points.size < 13) return IDLE
 
         val wrist     = points[WRIST]
         val indexMcp  = points[INDEX_MCP]
-        val indexPip  = points[INDEX_PIP]
-        val indexDip  = points[INDEX_DIP]
         val indexTip  = points[INDEX_TIP]
-        val thumbIp   = points[THUMB_IP]
-        val thumbTip  = points[THUMB_TIP]
         val middleTip = points[MIDDLE_TIP]
         val middleMcp = points[MIDDLE_MCP]
-        val middlePip = points[MIDDLE_PIP]
-        val middleDip = points[MIDDLE_DIP]
 
-        val scaleX = if (logicalWidth > 0) logicalWidth.toFloat() else 1f
-        val scaleY = if (logicalHeight > 0) logicalHeight.toFloat() else 1f
-        val minHandSize = if (logicalWidth > 0 && logicalHeight > 0) 10f else 0.05f
+        // 손 "모양" 판정은 3D(자세 불변) HandGeometry로. worldPoints 없으면 2D 폴백(기존 수치와 동일).
+        val g = geometry ?: HandGeometry.of(
+            HandLandmarks(
+                indexFingerTip = indexTip,
+                points = points,
+                logicalWidth = logicalWidth,
+                logicalHeight = logicalHeight
+            )
+        )
 
-        val dxWristMcp = (indexMcp.x - wrist.x) * scaleX
-        val dyWristMcp = (indexMcp.y - wrist.y) * scaleY
-        val handSize = hypot(dxWristMcp, dyWristMcp).coerceAtLeast(minHandSize)
-
-        val geometryReliable = isFingerChainVisible(points, INDEX_MCP, INDEX_PIP, INDEX_DIP, INDEX_TIP) &&
-            isFingerChainVisible(points, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP)
-        if (!geometryReliable) {
+        // 손가락 곧음(현/호)이 산출 가능한지로 신뢰성 판단(화면 위치 의존 엣지-마진 거부 제거 → 중앙 이탈 대응).
+        val indexStraight = g.straightness(INDEX_MCP, INDEX_PIP, INDEX_DIP, INDEX_TIP)
+        val middleStraight = g.straightness(MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP)
+        if (indexStraight <= 0f || middleStraight <= 0f) {
             reset()
             return IDLE
         }
 
         // 검지 중지 펴짐 판정 (주먹 쥠 방지용)
-        val dxIndex = (indexTip.x - indexMcp.x) * scaleX
-        val dyIndex = (indexTip.y - indexMcp.y) * scaleY
-        val indexExtension = hypot(dxIndex, dyIndex) / handSize
+        val indexExtension = g.extension(INDEX_MCP, INDEX_TIP)
+        val middleExtension = g.extension(MIDDLE_MCP, MIDDLE_TIP)
 
-        val dxMiddle = (middleTip.x - middleMcp.x) * scaleX
-        val dyMiddle = (middleTip.y - middleMcp.y) * scaleY
-        val middleExtension = hypot(dxMiddle, dyMiddle) / handSize
-
-        val tipNormDist = distancePx(indexTip, middleTip, scaleX, scaleY) / handSize
+        val tipNormDist = g.normDist(INDEX_TIP, MIDDLE_TIP)
         val contactNormDist = minOf(
-            segmentDistancePx(indexDip, indexTip, middleDip, middleTip, scaleX, scaleY),
-            segmentDistancePx(indexPip, indexTip, middlePip, middleTip, scaleX, scaleY),
-            pointToSegmentDistancePx(indexTip, middlePip, middleTip, scaleX, scaleY),
-            pointToSegmentDistancePx(middleTip, indexPip, indexTip, scaleX, scaleY)
-        ) / handSize
-        val thumbIndexTipNormDist = distancePx(thumbTip, indexTip, scaleX, scaleY) / handSize
+            g.normSegmentToSegment(INDEX_DIP, INDEX_TIP, MIDDLE_DIP, MIDDLE_TIP),
+            g.normSegmentToSegment(INDEX_PIP, INDEX_TIP, MIDDLE_PIP, MIDDLE_TIP),
+            g.normPointToSegment(INDEX_TIP, MIDDLE_PIP, MIDDLE_TIP),
+            g.normPointToSegment(MIDDLE_TIP, INDEX_PIP, INDEX_TIP)
+        )
+        val thumbIndexTipNormDist = g.normDist(THUMB_TIP, INDEX_TIP)
         val thumbIndexContactNormDist = minOf(
-            pointToSegmentDistancePx(thumbTip, indexDip, indexTip, scaleX, scaleY),
-            pointToSegmentDistancePx(indexTip, thumbIp, thumbTip, scaleX, scaleY),
-            segmentDistancePx(thumbIp, thumbTip, indexDip, indexTip, scaleX, scaleY)
-        ) / handSize
+            g.normPointToSegment(THUMB_TIP, INDEX_DIP, INDEX_TIP),
+            g.normPointToSegment(INDEX_TIP, THUMB_IP, THUMB_TIP),
+            g.normSegmentToSegment(THUMB_IP, THUMB_TIP, INDEX_DIP, INDEX_TIP)
+        )
 
         val wasPinched = pinched
         val normPinchThreshold = if (wasPinched) releaseThreshold else pinchThreshold
@@ -131,8 +130,8 @@ class PinchScrollGestureDetector(
         } else {
             indexExtension > 0.35f &&
                 middleExtension > 0.35f &&
-                isFingerChainExtended(points, INDEX_MCP, INDEX_PIP, INDEX_DIP, INDEX_TIP, scaleX, scaleY, handSize) &&
-                isFingerChainExtended(points, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP, scaleX, scaleY, handSize)
+                indexStraight > 0.72f &&
+                middleStraight > 0.72f
         }
         val isThumbIndexTapLike = thumbIndexTipNormDist < THUMB_INDEX_VETO_THRESHOLD ||
             thumbIndexContactNormDist < THUMB_INDEX_CONTACT_VETO_THRESHOLD
@@ -161,6 +160,14 @@ class PinchScrollGestureDetector(
         val midX = (indexTip.x + middleTip.x) / 2f
         val midY = (indexTip.y + middleTip.y) / 2f
         val mid  = FingerPoint(midX, midY)
+
+        // 화면 이동(플링) 정규화는 2D 화면 좌표 기준 — 손의 실제 화면 이동량이 스크롤 의도이기 때문.
+        val mScaleX = if (logicalWidth > 0) logicalWidth.toFloat() else 1f
+        val mScaleY = if (logicalHeight > 0) logicalHeight.toFloat() else 1f
+        val mMinHand = if (logicalWidth > 0 && logicalHeight > 0) 10f else 0.05f
+        val mHandSize = hypot((indexMcp.x - wrist.x) * mScaleX, (indexMcp.y - wrist.y) * mScaleY)
+            .coerceAtLeast(mMinHand)
+
         val motionX = wrist.x * WRIST_MOTION_WEIGHT + indexMcp.x * MCP_MOTION_WEIGHT + middleMcp.x * MCP_MOTION_WEIGHT
         val motionY = wrist.y * WRIST_MOTION_WEIGHT + indexMcp.y * MCP_MOTION_WEIGHT + middleMcp.y * MCP_MOTION_WEIGHT
 
@@ -193,15 +200,15 @@ class PinchScrollGestureDetector(
             return ScrollResult(isPinched = true, isScrolling = false, midPoint = mid)
         }
 
-        // 속도(이번 프레임 이동량, 손 크기 정규화)
-        val frameDelta = hypot((motionX - prevMotionX) * scaleX, (motionY - prevMotionY) * scaleY) / handSize
+        // 속도(이번 프레임 이동량, 손 크기 정규화) — 2D 화면 이동 기준
+        val frameDelta = hypot((motionX - prevMotionX) * mScaleX, (motionY - prevMotionY) * mScaleY) / mHandSize
         prevMotionX = motionX
         prevMotionY = motionY
         velocityEMA = velocityEMA * (1f - velSmoothing) + frameDelta * velSmoothing
 
-        // 앵커(중앙)로부터의 변위
-        val dispX = (motionX - anchorX) * scaleX / handSize
-        val dispY = (motionY - anchorY) * scaleY / handSize
+        // 앵커(중앙)로부터의 변위 — 2D 화면 이동 기준
+        val dispX = (motionX - anchorX) * mScaleX / mHandSize
+        val dispY = (motionY - anchorY) * mScaleY / mHandSize
         val dist = hypot(dispX, dispY)
 
         // 앵커(중앙) 근처로 복귀 → 재무장(초기화). 직전에 플링했었다면 이번이 재무장 전이.
@@ -268,83 +275,6 @@ class PinchScrollGestureDetector(
         flungThisExcursion = false
     }
 
-    private fun isFingerChainVisible(
-        points: List<FingerPoint>,
-        mcp: Int,
-        pip: Int,
-        dip: Int,
-        tip: Int
-    ): Boolean {
-        return listOf(mcp, pip, dip, tip).all { idx ->
-            val point = points[idx]
-            point.x in EDGE_MARGIN..(1f - EDGE_MARGIN) &&
-                point.y in EDGE_MARGIN..(1f - EDGE_MARGIN)
-        }
-    }
-
-    private fun isFingerChainExtended(
-        points: List<FingerPoint>,
-        mcp: Int,
-        pip: Int,
-        dip: Int,
-        tip: Int,
-        scaleX: Float,
-        scaleY: Float,
-        handSize: Float
-    ): Boolean {
-        fun dist(a: FingerPoint, b: FingerPoint): Float =
-            hypot((a.x - b.x) * scaleX, (a.y - b.y) * scaleY)
-
-        val mcpPoint = points[mcp]
-        val pipPoint = points[pip]
-        val dipPoint = points[dip]
-        val tipPoint = points[tip]
-        val direct = dist(mcpPoint, tipPoint) / handSize
-        val path = (dist(mcpPoint, pipPoint) + dist(pipPoint, dipPoint) + dist(dipPoint, tipPoint)) / handSize
-        val foldedness = if (path <= 0f) 0f else direct / path
-        return direct > 0.45f && foldedness > 0.72f
-    }
-
-    private fun distancePx(a: FingerPoint, b: FingerPoint, scaleX: Float, scaleY: Float): Float =
-        hypot((a.x - b.x) * scaleX, (a.y - b.y) * scaleY)
-
-    private fun pointToSegmentDistancePx(
-        point: FingerPoint,
-        segA: FingerPoint,
-        segB: FingerPoint,
-        scaleX: Float,
-        scaleY: Float
-    ): Float {
-        val px = point.x * scaleX
-        val py = point.y * scaleY
-        val ax = segA.x * scaleX
-        val ay = segA.y * scaleY
-        val bx = segB.x * scaleX
-        val by = segB.y * scaleY
-        val vx = bx - ax
-        val vy = by - ay
-        val lenSq = vx * vx + vy * vy
-        if (lenSq <= 0.0001f) return hypot(px - ax, py - ay)
-        val t = (((px - ax) * vx + (py - ay) * vy) / lenSq).coerceIn(0f, 1f)
-        val cx = ax + vx * t
-        val cy = ay + vy * t
-        return hypot(px - cx, py - cy)
-    }
-
-    private fun segmentDistancePx(
-        a1: FingerPoint,
-        a2: FingerPoint,
-        b1: FingerPoint,
-        b2: FingerPoint,
-        scaleX: Float,
-        scaleY: Float
-    ): Float = minOf(
-        pointToSegmentDistancePx(a1, b1, b2, scaleX, scaleY),
-        pointToSegmentDistancePx(a2, b1, b2, scaleX, scaleY),
-        pointToSegmentDistancePx(b1, a1, a2, scaleX, scaleY),
-        pointToSegmentDistancePx(b2, a1, a2, scaleX, scaleY)
-    )
-
     private companion object {
         val IDLE = ScrollResult(isPinched = false, isScrolling = false)
 
@@ -359,7 +289,6 @@ class PinchScrollGestureDetector(
         const val MIDDLE_PIP = 10
         const val MIDDLE_DIP = 11
         const val MIDDLE_TIP = 12
-        const val EDGE_MARGIN = 0.04f
         const val THUMB_INDEX_VETO_THRESHOLD = 0.48f
         const val THUMB_INDEX_CONTACT_VETO_THRESHOLD = 0.30f
         const val CONTACT_ENTER_THRESHOLD = 0.20f
